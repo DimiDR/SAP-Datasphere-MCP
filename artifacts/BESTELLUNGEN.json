@@ -1,0 +1,77 @@
+{
+  "definitions": {
+    "DIMITRITEST.BESTELLUNGEN": {
+      "kind": "entity",
+      "@EndUserText.label": "Bestellungen",
+      "@ObjectModel.modelingPattern": {
+        "#": "DATA_STRUCTURE"
+      },
+      "@ObjectModel.supportedCapabilities": [
+        { "#": "DATA_STRUCTURE" },
+        { "#": "EXTRACTION_ENABLED" }
+      ],
+      "description": "Kundenbestellungen mit Positionen, Mengen, Preisen und Status",
+      "elements": {
+        "BESTELL_ID": {
+          "@EndUserText.label": "Eindeutige Bestell-ID",
+          "key": true,
+          "notNull": true,
+          "type": "cds.String",
+          "length": 20
+        },
+        "KUNDEN_ID": {
+          "@EndUserText.label": "Kunden-ID (Referenz auf Kunde)",
+          "notNull": true,
+          "type": "cds.String",
+          "length": 20
+        },
+        "BESTELLDATUM": {
+          "@EndUserText.label": "Datum der Bestellung",
+          "notNull": true,
+          "type": "cds.Date"
+        },
+        "PRODUKT_ID": {
+          "@EndUserText.label": "Produkt-ID (Referenz auf Produkt)",
+          "notNull": true,
+          "type": "cds.String",
+          "length": 20
+        },
+        "MENGE": {
+          "@EndUserText.label": "Bestellmenge",
+          "notNull": true,
+          "type": "cds.Integer"
+        },
+        "EINZELPREIS": {
+          "@EndUserText.label": "Einzelpreis pro Einheit",
+          "notNull": true,
+          "type": "cds.Decimal",
+          "precision": 15,
+          "scale": 2
+        },
+        "GESAMTBETRAG": {
+          "@EndUserText.label": "Gesamtbetrag der Position",
+          "notNull": true,
+          "type": "cds.Decimal",
+          "precision": 15,
+          "scale": 2
+        },
+        "WAEHRUNG": {
+          "@EndUserText.label": "ISO-Waehrungscode (z.B. EUR, USD)",
+          "notNull": true,
+          "type": "cds.String",
+          "length": 3
+        },
+        "STATUS": {
+          "@EndUserText.label": "Bestellstatus (OPEN, SHIPPED, DELIVERED, CANCELLED)",
+          "notNull": true,
+          "type": "cds.String",
+          "length": 20
+        },
+        "ERSTELLT_AM": {
+          "@EndUserText.label": "Zeitstempel der Erstellung",
+          "type": "cds.Timestamp"
+        }
+      }
+    }
+  }
+}
