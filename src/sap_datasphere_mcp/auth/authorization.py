@@ -273,6 +273,14 @@ class AuthorizationManager:
             description="Get relational metadata with SQL type mapping",
             risk_level="low"
         ),
+        "get_asset_variables": ToolPermission(
+            tool_name="get_asset_variables",
+            permission_level=PermissionLevel.READ,
+            category=ToolCategory.METADATA,
+            requires_consent=False,
+            description="Get input parameters/variables and filter annotations from OData $metadata",
+            risk_level="low"
+        ),
         "get_repository_search_metadata": ToolPermission(
             tool_name="get_repository_search_metadata",
             permission_level=PermissionLevel.READ,

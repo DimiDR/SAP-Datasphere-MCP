@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from dataclasses import dataclass
 from enum import Enum
 
-from auth.authorization import AuthorizationManager, ToolPermission
+from .authorization import AuthorizationManager, ToolPermission
 
 logger = logging.getLogger(__name__)
 

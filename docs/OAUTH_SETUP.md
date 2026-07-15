@@ -141,6 +141,7 @@ Replace the following placeholders with your actual values:
 
 ```bash
 pip install -r requirements.txt
+pip install -e .
 ```
 
 ### 3.2 Test Configuration
@@ -222,7 +223,7 @@ asyncio.run(test())
 ### 4.1 Start the Server
 
 ```bash
-python sap_datasphere_mcp_server.py
+sap-datasphere-mcp
 ```
 
 **Expected output:**
@@ -245,8 +246,7 @@ Add to your Claude Desktop `claude_desktop_config.json`:
 {
   "mcpServers": {
     "sap-datasphere": {
-      "command": "python",
-      "args": ["sap_datasphere_mcp_server.py"],
+      "command": "sap-datasphere-mcp",
       "cwd": "/absolute/path/to/sap-datasphere-mcp"
     }
   }

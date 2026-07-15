@@ -80,8 +80,10 @@ dmypy.json
 
 # Local development
 local_*
-test_*
 debug_*
+
+# Claude Code personal/local settings (not meant to be shared)
+.claude/settings.local.json
 
 # Embedded repositories (exclude from main project)
 btp-sap-odata-to-mcp-server/

@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Quick demo of exact working code"""
 
+import sys
+from pathlib import Path
+
+# datasphere_connector.py lives in legacy/ (unused orphan module — see repo notes)
+sys.path.insert(0, str(Path(__file__).parent.parent / "legacy"))
 from datasphere_connector import create_datasphere_connector
 
 # Use the working connector

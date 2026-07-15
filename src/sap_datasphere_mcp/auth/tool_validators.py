@@ -5,7 +5,7 @@ Defines validation rules for each MCP tool to ensure safe parameter handling.
 """
 
 from typing import Dict, List
-from auth.input_validator import ValidationRule, ValidationType
+from .input_validator import ValidationRule, ValidationType
 
 
 class ToolValidators:

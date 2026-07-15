@@ -1,14 +1,9 @@
 # MANIFEST.in - Package Data Files for PyPI Distribution
 
 # Include documentation
-include README.md
 include LICENSE
-include GETTING_STARTED_GUIDE.md
-include TOOLS_CATALOG.md
-include TROUBLESHOOTING.md
-include API_REFERENCE.md
-include DEPLOYMENT.md
-include POLISH_COMPLETION_SUMMARY.md
+include *.md
+recursive-include docs *.md
 
 # Include configuration examples
 include .env.example
@@ -19,22 +14,8 @@ include Dockerfile
 include docker-compose.yml
 include .dockerignore
 
-# Include all markdown files in root
-include *.md
-
-# Include all core Python modules explicitly
-include *.py
-include sap_datasphere_mcp_server.py
-include tool_descriptions.py
-include error_helpers.py
-include cache_manager.py
-include mock_data.py
-include telemetry.py
-include datasphere_connector.py
-include mcp_server_config.py
-
-# Recursive includes
-recursive-include auth *.py
+# Include the installable package
+recursive-include src/sap_datasphere_mcp *.py
 recursive-include tests *.py
 recursive-include tests *.md
 
@@ -58,12 +39,10 @@ prune build
 prune dist
 prune *.egg-info
 
-# Exclude test/demo files
-exclude test_*.py
-exclude *_test.py
-exclude quick_demo.py
-exclude decode_jwt.py
-exclude EXACT_WORKING_CODE.py
+# Exclude dev-only, demo, and legacy files (not part of the shipped package)
+prune scripts
+prune legacy
+prune examples
 
 # Exclude local environment
 global-exclude *.pyc

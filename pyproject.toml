@@ -93,26 +93,20 @@ Issues = "https://github.com/MarioDeFelipe/sap-datasphere-mcp/issues"
 Changelog = "https://github.com/MarioDeFelipe/sap-datasphere-mcp/releases"
 
 [project.scripts]
-sap-datasphere-mcp = "sap_datasphere_mcp_server:main_sync"
+sap-datasphere-mcp = "sap_datasphere_mcp.server:main_sync"
 
 [tool.setuptools]
-packages = ["auth"]
-py-modules = [
-    "sap_datasphere_mcp_server",
-    "pii_masking",
-    "tool_descriptions",
-    "error_helpers",
-    "mock_data",
-    "cache_manager",
-    "telemetry"
-]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [tool.setuptools.package-data]
 "*" = ["*.md", "*.txt", "*.env.example", "*.yaml", "*.yml"]
 
 [tool.pytest.ini_options]
 minversion = "7.0"
-addopts = "-ra -q --strict-markers --cov=. --cov-report=html --cov-report=term"
+addopts = "-ra -q --strict-markers --cov=src --cov-report=html --cov-report=term"
 testpaths = ["tests"]
 python_files = ["test_*.py", "*_test.py"]
 python_classes = ["Test*"]
@@ -180,7 +174,7 @@ module = "aiohttp.*"
 ignore_missing_imports = true
 
 [tool.coverage.run]
-source = ["."]
+source = ["src"]
 omit = [
     "*/tests/*",
     "*/test_*.py",

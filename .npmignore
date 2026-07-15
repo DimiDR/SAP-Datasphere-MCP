@@ -25,11 +25,9 @@ build/
 test_*.py
 *_test.py
 tests/
-quick_demo.py
-decode_jwt.py
-EXACT_WORKING_CODE.py
-enhanced_*.py
-mock_data.py
+scripts/
+legacy/
+examples/
 
 # Documentation (too large for npm)
 docs/
@@ -60,5 +58,5 @@ SESSION_*.md
 !bin/
 !README.md
 !LICENSE
-!CHANGELOG_v1.0.9.md
+!CHANGELOG.md
 !package.json

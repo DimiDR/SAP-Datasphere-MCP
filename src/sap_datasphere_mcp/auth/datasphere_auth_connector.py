@@ -9,7 +9,7 @@ from typing import Dict, List, Optional, Any
 import aiohttp
 from dataclasses import dataclass
 
-from auth.oauth_handler import OAuthHandler, OAuthError
+from .oauth_handler import OAuthHandler, OAuthError
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,7 @@ class DatasphereAuthConnector:
     async def initialize(self):
         """Initialize the connector and acquire OAuth token"""
         if not self.oauth_handler:
-            from auth.oauth_handler import create_oauth_handler
+            from .oauth_handler import create_oauth_handler
 
             self.oauth_handler = await create_oauth_handler(
                 client_id=self.config.client_id,

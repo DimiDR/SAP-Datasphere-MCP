@@ -86,20 +86,23 @@ USE_MOCK_DATA=false
 ### 3. Running the MCP Server
 
 ```bash
+# Install the package in editable mode (once per environment)
+pip install -e .
+
 # Start the MCP server for development
-python sap_datasphere_mcp_server.py
+python -m sap_datasphere_mcp.server
+# or, via the installed console script:
+sap-datasphere-mcp
 ```
 
 ### 4. Code Structure
 
-The main components of the MCP server:
+The main components of the MCP server, under `src/sap_datasphere_mcp/`:
 
-- `sap_datasphere_mcp_server.py` - Main MCP server implementation
-- `enhanced_datasphere_connector.py` - SAP Datasphere OAuth connector
-
-- `enhanced_metadata_extractor.py` - Metadata extraction utilities
-- `config/` - Configuration files
-- `tests/` - Unit tests
+- `server.py` - Main MCP server implementation
+- `auth/` - OAuth connector, authorization, consent, validation, SQL sanitization
+- `tool_descriptions.py`, `error_helpers.py`, `mock_data.py`, `cache_manager.py`, `telemetry.py`, `pii_masking.py` - Supporting modules
+- `config/` - Pydantic-based settings
 
 ### 5. Making Changes
 
@@ -108,10 +111,10 @@ The main components of the MCP server:
 git checkout -b feature/your-feature-name
 
 # Make your changes to the MCP server code
-# Edit sap_datasphere_mcp_server.py or related files
+# Edit src/sap_datasphere_mcp/server.py or related files
 
 # Run tests
-python test_mcp_server.py
+pytest tests/test_mcp_server.py
 
 # Commit your changes
 git add .
@@ -129,7 +132,7 @@ Use the [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) to
 
 ```bash
 # Install and run MCP Inspector
-npx @modelcontextprotocol/inspector python sap_datasphere_mcp_server.py
+npx @modelcontextprotocol/inspector sap-datasphere-mcp
 ```
 
 ### Testing with AI Clients
@@ -142,8 +145,7 @@ Add to your Claude Desktop `mcp.json` configuration:
 {
   "mcpServers": {
     "sap-datasphere": {
-      "command": "python",
-      "args": ["sap_datasphere_mcp_server.py"],
+      "command": "sap-datasphere-mcp",
       "cwd": "/path/to/sap-datasphere-mcp",
       "env": {
         "SAP_CLIENT_ID": "your_oauth_client_id",
@@ -162,7 +164,7 @@ Add to your Cursor settings:
 {
   "mcp.servers": {
     "sap-datasphere": {
-      "command": ["python", "sap_datasphere_mcp_server.py"],
+      "command": ["sap-datasphere-mcp"],
       "env": {
         "SAP_CLIENT_ID": "your_oauth_client_id",
         "SAP_CLIENT_SECRET": "your_oauth_client_secret"
@@ -274,7 +276,7 @@ Enable debug logging:
 ```bash
 # Set environment variable for verbose logging
 export MCP_LOG_LEVEL=DEBUG
-python sap_datasphere_mcp_server.py
+sap-datasphere-mcp
 ```
 
 ### Getting Help

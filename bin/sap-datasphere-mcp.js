@@ -84,7 +84,7 @@ function startServer(pythonCmd) {
   console.log('');
 
   // Start the MCP server
-  const server = spawn(pythonCmd, ['-m', 'sap_datasphere_mcp_server'], {
+  const server = spawn(pythonCmd, ['-m', 'sap_datasphere_mcp.server'], {
     stdio: 'inherit',
     env: process.env
   });

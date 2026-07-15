@@ -40,6 +40,7 @@ cd sap-datasphere-mcp
 **Install dependencies**:
 ```bash
 pip install -r requirements.txt
+pip install -e .
 ```
 
 **Expected output**:
@@ -86,7 +87,7 @@ USE_MOCK_DATA=false
 
 **Start the MCP server**:
 ```bash
-python sap_datasphere_mcp_server.py
+sap-datasphere-mcp
 ```
 
 **Expected output**:

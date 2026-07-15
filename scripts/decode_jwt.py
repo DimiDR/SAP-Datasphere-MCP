@@ -4,10 +4,14 @@ Decode OAuth JWT token to inspect claims and scopes
 
 import asyncio
 import os
+import sys
 import base64
 import json
+from pathlib import Path
 from dotenv import load_dotenv
-from auth.oauth_handler import OAuthHandler
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
+from sap_datasphere_mcp.auth.oauth_handler import OAuthHandler
 
 def decode_jwt_payload(token):
     """Decode JWT payload without verification"""

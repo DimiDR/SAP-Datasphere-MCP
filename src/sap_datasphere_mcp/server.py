@@ -30,36 +30,39 @@ from mcp.types import (
 import mcp.server.stdio
 import mcp.types as types
 
+# Package version (single source: sap_datasphere_mcp/__init__.py)
+from . import __version__
+
 # Authorization and security modules
-from auth.authorization import AuthorizationManager
-from auth.consent_manager import ConsentManager
-from auth.data_filter import DataFilter
-from auth.input_validator import InputValidator
-from auth.sql_sanitizer import SQLSanitizer
-from auth.tool_validators import ToolValidators
+from .auth.authorization import AuthorizationManager
+from .auth.consent_manager import ConsentManager
+from .auth.data_filter import DataFilter
+from .auth.input_validator import InputValidator
+from .auth.sql_sanitizer import SQLSanitizer
+from .auth.tool_validators import ToolValidators
 
 # OAuth and real connectivity (imported conditionally)
-from auth.datasphere_auth_connector import DatasphereAuthConnector, DatasphereConfig
+from .auth.datasphere_auth_connector import DatasphereAuthConnector, DatasphereConfig
 
 # Enhanced tool descriptions
-from tool_descriptions import ToolDescriptions
+from .tool_descriptions import ToolDescriptions
 
 # Error helpers for better UX
-from error_helpers import ErrorHelpers
+from .error_helpers import ErrorHelpers
 
 # Mock data for development and testing
-from mock_data import MOCK_DATA, get_mock_catalog_assets, get_mock_asset_details
+from .mock_data import MOCK_DATA, get_mock_catalog_assets, get_mock_asset_details
 
 # Cache manager for performance
-from cache_manager import CacheManager, CacheCategory
+from .cache_manager import CacheManager, CacheCategory
 
 # Telemetry and monitoring
-from telemetry import TelemetryManager
+from .telemetry import TelemetryManager
 
 # PII / sensitive-field masking (config-driven, fail-closed)
 # load_policy() raises RuntimeError at import time if the policy file is set
 # but cannot be parsed — server must not start with broken masking config.
-from pii_masking import load_policy, apply_masking
+from .pii_masking import load_policy, apply_masking
 
 # Load environment variables from .env file
 load_dotenv()
@@ -78,8 +81,8 @@ MASKING_POLICY = load_policy()
 USE_MOCK_DATA = os.getenv('USE_MOCK_DATA', 'true').lower() == 'true'
 
 DATASPHERE_CONFIG = {
-    "tenant_id": os.getenv('DATASPHERE_TENANT_ID', 'f45fa9cc-f4b5-4126-ab73-b19b578fb17a'),
-    "base_url": os.getenv('DATASPHERE_BASE_URL', 'https://f45fa9cc-f4b5-4126-ab73-b19b578fb17a.eu10.hcs.cloud.sap'),
+    "tenant_id": os.getenv('DATASPHERE_TENANT_ID', ''),
+    "base_url": (os.getenv('DATASPHERE_BASE_URL') or '').rstrip('/'),
     "use_mock_data": USE_MOCK_DATA,
     "oauth_config": {
         "client_id": os.getenv('DATASPHERE_CLIENT_ID'),
@@ -94,7 +97,7 @@ logger.info(f"=" * 80)
 logger.info(f"SAP Datasphere MCP Server Starting")
 logger.info(f"=" * 80)
 logger.info(f"Mock Data Mode: {USE_MOCK_DATA}")
-logger.info(f"Base URL: {DATASPHERE_CONFIG['base_url']}")
+logger.info(f"Base URL: {DATASPHERE_CONFIG['base_url'] or 'NOT SET'}")
 if not USE_MOCK_DATA:
     has_oauth = all([
         DATASPHERE_CONFIG['oauth_config']['client_id'],
@@ -102,8 +105,8 @@ if not USE_MOCK_DATA:
         DATASPHERE_CONFIG['oauth_config']['token_url']
     ])
     logger.info(f"OAuth Configured: {has_oauth}")
-    if not has_oauth:
-        logger.warning("⚠️  USE_MOCK_DATA=false but OAuth credentials missing!")
+    if not has_oauth or not DATASPHERE_CONFIG['base_url']:
+        logger.warning("⚠️  USE_MOCK_DATA=false but OAuth credentials or DATASPHERE_BASE_URL missing!")
         logger.warning("⚠️  Server will fail to connect. Please configure .env file.")
 logger.info(f"=" * 80)
 
@@ -2213,6 +2216,10 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
         sql_query = arguments["sql_query"]
         limit = arguments.get("limit", 100)
 
+        # Local import — other elif branches in _execute_tool do `import re`,
+        # which makes the name function-scoped throughout this function.
+        import re
+
         if DATASPHERE_CONFIG["use_mock_data"]:
             # Mock mode - simulate query execution
             mock_result = {
@@ -2227,6 +2234,15 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                 ][:limit],
                 "note": "This is mock data. Set USE_MOCK_DATA=false for real query execution."
             }
+
+            # ── PII masking (mock path) ───────────────────────────────────
+            _tbl_match = re.search(r'FROM\s+(?:\w+\.)?(\w+)', sql_query, re.IGNORECASE)
+            _mock_asset = _tbl_match.group(1) if _tbl_match else "UNKNOWN"
+            mock_result["sample_data"], _masked = apply_masking(
+                mock_result["sample_data"], space_id, _mock_asset, MASKING_POLICY
+            )
+            if _masked:
+                mock_result["masked_fields"] = _masked
 
             return [types.TextContent(
                 type="text",
@@ -2244,7 +2260,6 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
             try:
                 # Parse SQL query to extract table name
                 # Simple parser: SELECT ... FROM table_name ...
-                import re  # Local import to fix scoping issue
 
                 # Extract table name from SQL
                 # Match: FROM <table_name> or FROM <space>.<table_name>
@@ -2304,6 +2319,10 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
 
                 # Format results
                 value = data.get("value", [])
+
+                # ── PII masking ───────────────────────────────────────────
+                value, _masked = apply_masking(value, space_id, asset_id, MASKING_POLICY)
+
                 result = {
                     "query": sql_query,
                     "space": space_id,
@@ -2316,6 +2335,8 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     "odata_params": params,
                     "data": value
                 }
+                if _masked:
+                    result["masked_fields"] = _masked
 
                 return [types.TextContent(
                     type="text",
@@ -8441,7 +8462,7 @@ def compare_design_deployed(design_obj: Dict[str, Any], deployed_obj: Dict[str, 
 def _build_init_options():
     return InitializationOptions(
         server_name="sap-datasphere-mcp",
-        server_version="1.1.0",
+        server_version=__version__,
         capabilities=server.get_capabilities(
             notification_options=NotificationOptions(),
             experimental_capabilities={}
@@ -8549,30 +8570,40 @@ async def main():
 
     # Initialize OAuth connector if not using mock data
     if not DATASPHERE_CONFIG["use_mock_data"]:
-        try:
-            logger.info("Initializing OAuth connection to SAP Datasphere...")
-
-            # Create Datasphere configuration
-            config = DatasphereConfig(
-                base_url=DATASPHERE_CONFIG["base_url"],
-                client_id=DATASPHERE_CONFIG["oauth_config"]["client_id"],
-                client_secret=DATASPHERE_CONFIG["oauth_config"]["client_secret"],
-                token_url=DATASPHERE_CONFIG["oauth_config"]["token_url"],
-                tenant_id=DATASPHERE_CONFIG["tenant_id"],
-                scope=DATASPHERE_CONFIG["oauth_config"].get("scope")
+        _oauth_cfg = DATASPHERE_CONFIG["oauth_config"]
+        if not DATASPHERE_CONFIG["base_url"] or not all([
+            _oauth_cfg["client_id"], _oauth_cfg["client_secret"], _oauth_cfg["token_url"]
+        ]):
+            logger.error(
+                "❌ USE_MOCK_DATA=false requires DATASPHERE_BASE_URL, DATASPHERE_CLIENT_ID, "
+                "DATASPHERE_CLIENT_SECRET and DATASPHERE_TOKEN_URL to be set (see .env.example). "
+                "Server will start but all Datasphere tools will return errors."
             )
+        else:
+            try:
+                logger.info("Initializing OAuth connection to SAP Datasphere...")
 
-            # Initialize connector
-            datasphere_connector = DatasphereAuthConnector(config)
-            await datasphere_connector.initialize()
+                # Create Datasphere configuration
+                config = DatasphereConfig(
+                    base_url=DATASPHERE_CONFIG["base_url"],
+                    client_id=DATASPHERE_CONFIG["oauth_config"]["client_id"],
+                    client_secret=DATASPHERE_CONFIG["oauth_config"]["client_secret"],
+                    token_url=DATASPHERE_CONFIG["oauth_config"]["token_url"],
+                    tenant_id=DATASPHERE_CONFIG["tenant_id"],
+                    scope=DATASPHERE_CONFIG["oauth_config"].get("scope")
+                )
 
-            logger.info("✅ OAuth connection initialized successfully")
-            logger.info(f"OAuth health: {datasphere_connector.oauth_handler.get_health_status()}")
+                # Initialize connector
+                datasphere_connector = DatasphereAuthConnector(config)
+                await datasphere_connector.initialize()
 
-        except Exception as e:
-            logger.error(f"❌ Failed to initialize OAuth connection: {e}")
-            logger.error("Server will start but tools will fail. Please check .env configuration.")
-            logger.error("See OAUTH_REAL_CONNECTION_SETUP.md for setup instructions.")
+                logger.info("✅ OAuth connection initialized successfully")
+                logger.info(f"OAuth health: {datasphere_connector.oauth_handler.get_health_status()}")
+
+            except Exception as e:
+                logger.error(f"❌ Failed to initialize OAuth connection: {e}")
+                logger.error("Server will start but tools will fail. Please check .env configuration.")
+                logger.error("See OAUTH_REAL_CONNECTION_SETUP.md for setup instructions.")
     else:
         logger.info("ℹ️  Running in MOCK DATA mode")
         logger.info("Set USE_MOCK_DATA=false in .env to connect to real SAP Datasphere")

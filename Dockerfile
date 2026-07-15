@@ -24,10 +24,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
-# Copy application code
-COPY sap_datasphere_mcp_server.py .
-COPY auth/ ./auth/
+# Copy application code and install the package itself
+COPY pyproject.toml .
+COPY src/ ./src/
 COPY .env.example .
+RUN pip install --no-cache-dir .
 
 # Create directory for logs
 RUN mkdir -p /app/logs
@@ -51,4 +52,4 @@ RUN useradd -m -u 1000 mcpuser && \
 USER mcpuser
 
 # Run the MCP server
-CMD ["python", "sap_datasphere_mcp_server.py"]
+CMD ["sap-datasphere-mcp"]

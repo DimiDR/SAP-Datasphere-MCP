@@ -753,13 +753,14 @@ cd sap-datasphere-mcp
 
 # 2. Install dependencies
 pip install -r requirements.txt
+pip install -e .
 
 # 3. Configure OAuth credentials
 cp .env.example .env
 # Edit .env with your SAP Datasphere OAuth credentials
 
 # 4. Start MCP Server
-python sap_datasphere_mcp_server.py
+sap-datasphere-mcp
 ```
 
 ### Configuration
@@ -1019,22 +1020,22 @@ touched, so the LLM client can see what was withheld.
 ### Core Components
 
 **Authentication Layer:**
-- `auth/oauth_handler.py` - Token management and refresh
-- `auth/datasphere_auth_connector.py` - Authenticated API connector
-- `auth/authorization.py` - Permission-based authorization
-- `auth/consent_manager.py` - User consent tracking
+- `src/sap_datasphere_mcp/auth/oauth_handler.py` - Token management and refresh
+- `src/sap_datasphere_mcp/auth/datasphere_auth_connector.py` - Authenticated API connector
+- `src/sap_datasphere_mcp/auth/authorization.py` - Permission-based authorization
+- `src/sap_datasphere_mcp/auth/consent_manager.py` - User consent tracking
 
 **Security Layer:**
-- `auth/input_validator.py` - Input validation framework
-- `auth/sql_sanitizer.py` - SQL injection prevention
-- `auth/data_filter.py` - PII and credential redaction
+- `src/sap_datasphere_mcp/auth/input_validator.py` - Input validation framework
+- `src/sap_datasphere_mcp/auth/sql_sanitizer.py` - SQL injection prevention
+- `src/sap_datasphere_mcp/auth/data_filter.py` - PII and credential redaction
 
 **Performance Layer:**
-- `cache_manager.py` - Intelligent caching with TTL
-- `telemetry.py` - Request tracking and metrics
+- `src/sap_datasphere_mcp/cache_manager.py` - Intelligent caching with TTL
+- `src/sap_datasphere_mcp/telemetry.py` - Request tracking and metrics
 
 **MCP Server:**
-- `sap_datasphere_mcp_server.py` - Main server with 42 tools
+- `src/sap_datasphere_mcp/server.py` - Main server with 42 tools
 
 ---
 
@@ -1075,8 +1076,9 @@ kubectl scale deployment sap-mcp-server --replicas=5
 git clone https://github.com/MarioDeFelipe/sap-datasphere-mcp.git
 cd sap-datasphere-mcp
 pip install -r requirements.txt
+pip install -e .
 cp .env.example .env  # Edit with your credentials
-python sap_datasphere_mcp_server.py
+sap-datasphere-mcp
 ```
 
 📖 **See [DEPLOYMENT.md](DEPLOYMENT.md) for complete production deployment guide**
@@ -1110,16 +1112,16 @@ python sap_datasphere_mcp_server.py
 ### Run Tests
 ```bash
 # Test MCP server startup
-python test_mcp_server_startup.py
+python tests/test_mcp_server_startup.py
 
 # Test authorization coverage
-python test_authorization_coverage.py
+python tests/test_authorization_coverage.py
 
-# Test input validation
-python test_validation.py
+# Or run the full suite with pytest
+pytest
 
 # Test with MCP Inspector
-npx @modelcontextprotocol/inspector python sap_datasphere_mcp_server.py
+npx @modelcontextprotocol/inspector sap-datasphere-mcp
 ```
 
 ### Test Results
@@ -1134,26 +1136,35 @@ npx @modelcontextprotocol/inspector python sap_datasphere_mcp_server.py
 
 ```
 sap-datasphere-mcp/
-├── 📁 auth/                            # Authentication & Security
-│   ├── oauth_handler.py                # OAuth 2.0 token management
-│   ├── datasphere_auth_connector.py    # Authenticated API connector
-│   ├── authorization.py                # Permission-based authorization
-│   ├── consent_manager.py              # User consent tracking
-│   ├── input_validator.py              # Input validation framework
-│   ├── sql_sanitizer.py                # SQL injection prevention
-│   └── data_filter.py                  # PII and credential redaction
-├── 📁 config/                          # Configuration management
-│   └── settings.py                     # Environment-based settings
+├── 📁 src/sap_datasphere_mcp/          # Installable package
+│   ├── server.py                       # Main MCP server (42 tools)
+│   ├── cache_manager.py                # Intelligent caching
+│   ├── telemetry.py                    # Monitoring and metrics
+│   ├── mock_data.py                    # Mock data for testing
+│   ├── tool_descriptions.py            # Tool metadata
+│   ├── error_helpers.py                # Error formatting
+│   ├── pii_masking.py                  # Config-driven PII/sensitive-field masking
+│   ├── 📁 auth/                        # Authentication & Security
+│   │   ├── oauth_handler.py            # OAuth 2.0 token management
+│   │   ├── datasphere_auth_connector.py # Authenticated API connector
+│   │   ├── authorization.py            # Permission-based authorization
+│   │   ├── consent_manager.py          # User consent tracking
+│   │   ├── input_validator.py          # Input validation framework
+│   │   ├── sql_sanitizer.py            # SQL injection prevention
+│   │   └── data_filter.py              # PII and credential redaction
+│   └── 📁 config/                      # Configuration management
+│       └── settings.py                 # Environment-based settings
+├── 📁 tests/                           # Test suite (pytest)
+├── 📁 scripts/                         # Standalone dev/debug scripts
+├── 📁 examples/                        # Usage examples, legacy simple server
+├── 📁 legacy/                          # Superseded/orphaned modules, kept for reference
 ├── 📁 docs/                            # Documentation
 │   ├── OAUTH_SETUP.md                  # OAuth setup guide
 │   ├── TROUBLESHOOTING_CLAUDE_DESKTOP.md
 │   └── OAUTH_IMPLEMENTATION_STATUS.md
-├── 📄 sap_datasphere_mcp_server.py     # Main MCP server (42 tools)
-├── 📄 cache_manager.py                 # Intelligent caching
-├── 📄 telemetry.py                     # Monitoring and metrics
-├── 📄 mock_data_provider.py            # Mock data for testing
 ├── 📄 .env.example                     # Configuration template
 ├── 📄 requirements.txt                 # Python dependencies
+├── 📄 pyproject.toml                   # Python package/build config
 ├── 📄 README.md                        # This file
 └── 📄 ULTIMATE_TEST_RESULTS.md         # Comprehensive test results
 ```

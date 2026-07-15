@@ -71,15 +71,18 @@ python test_simple_server.py
 ## 🏗️ Project Structure
 
 ```
-sap-datasphere-mcp-server/
-├── sap_datasphere_mcp_simple.py    # Main MCP server
-├── test_simple_server.py            # Test suite
-├── README.md                        # Project documentation
-├── pyproject.toml                   # Python project config
-├── requirements.txt                 # Dependencies
-├── examples/                        # Usage examples
+sap-datasphere-mcp/
+├── src/sap_datasphere_mcp/         # Installable package (main MCP server)
+│   ├── server.py                   # Main MCP server entry point
+│   └── auth/                       # Authorization, OAuth, validation
+├── tests/                          # Test suite
+├── scripts/                        # Standalone dev/debug scripts
+├── examples/                       # Usage examples, incl. legacy simple server
+├── legacy/                         # Superseded/orphaned modules, kept for reference
 ├── docs/                           # Additional documentation
-└── tests/                          # Test files
+├── README.md                       # Project documentation
+├── pyproject.toml                  # Python project config
+└── requirements.txt                # Dependencies
 ```
 
 ## 🧪 Development Guidelines
