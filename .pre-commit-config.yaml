@@ -41,14 +41,8 @@ repos:
 
 -   repo: local
     hooks:
-    -   id: check-license-header
-        name: check license header
-        pass_filenames: false
-        language: system
-        entry: npm
-        args: [
-            'exec', '--',
-            'github:viperproject/check-license-header#v1', 'check', '--config', './.github/workflows/check-license-header.json']
+    # check-license-header removed: its config lived in .github/workflows/,
+    # which was dropped along with the upstream CI setup.
     -   id: pyright
         name: pyright
         pass_filenames: true
