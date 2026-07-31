@@ -2466,48 +2466,59 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                 limit_match = re.search(r'LIMIT\s+(\d+)', q, re.IGNORECASE)
                 return int(limit_match.group(1)) if limit_match else None
 
+            # The catalog assets endpoint accepts neither OData filters nor a
+            # spaceId parameter, and it returns an empty payload unless both
+            # $top and $skip are present. Scope by space through the URL and
+            # match names client-side, the same way list_catalog_assets does.
+            async def _space_assets(space):
+                endpoint = f"/api/v1/datasphere/consumption/catalog/spaces('{space}')/assets"
+                data = await datasphere_connector.get(
+                    endpoint, params={"$top": 500, "$skip": 0}
+                )
+                return data.get("value", [])
+
             async def check_asset_capabilities(space, table):
-                """Check if asset supports analytical queries (v1.0.9: Enhanced)"""
+                """Report which consumption endpoints an asset actually offers.
+
+                The catalog record carries no type field. What it does carry is
+                one data URL per supported protocol, and those are authoritative:
+                an analytic model has only assetAnalyticalDataUrl, a view only
+                assetRelationalDataUrl. Querying the wrong one returns 400, so
+                these flags decide the routing below.
+                """
                 try:
-                    # Try multiple search strategies to find the asset
-                    search_endpoint = f"/api/v1/datasphere/catalog/assets"
+                    assets = await _space_assets(space)
 
-                    # Strategy 1: Exact name match
-                    search_params = {
-                        "spaceId": space,
-                        "$filter": f"name eq '{table}'",
-                        "$top": 1
-                    }
-                    search_result = await datasphere_connector.get(search_endpoint, params=search_params)
-                    assets = search_result.get("value", [])
+                    # Match on the full name, or on the bare name when the caller
+                    # wrote a schema-qualified one. Never on substrings: asking
+                    # for SD_CUSTOMER would otherwise match AV_SD_CUSTOMER_DIM
+                    # and report a table that is not in the catalog as present.
+                    wanted = table.upper()
+                    candidates = {wanted, wanted.rsplit(".", 1)[-1]}
+                    asset = next(
+                        (a for a in assets if (a.get("name") or "").upper() in candidates),
+                        None,
+                    )
 
-                    # Strategy 2: If no exact match, try contains (for views with schema prefix)
-                    if not assets:
-                        search_params["$filter"] = f"contains(name, '{table}')"
-                        search_result = await datasphere_connector.get(search_endpoint, params=search_params)
-                        assets = search_result.get("value", [])
-                        # Filter to find closest match
-                        if assets:
-                            for asset in assets:
-                                if asset.get("name", "").upper() == table.upper():
-                                    assets = [asset]
-                                    break
-
-                    if assets:
-                        asset = assets[0]
-                        # Check if asset supports analytical queries
-                        supports_analytical = asset.get("supportsAnalyticalQueries", False)
+                    if asset:
                         return {
-                            "supports_analytical": supports_analytical,
-                            "asset_type": asset.get("type", "unknown"),
+                            "supports_analytical": bool(asset.get("assetAnalyticalDataUrl")),
+                            "supports_relational": bool(asset.get("assetRelationalDataUrl")),
+                            "asset_type": (
+                                "analytic model"
+                                if asset.get("assetAnalyticalDataUrl")
+                                else "relational asset"
+                            ),
                             "asset_name": asset.get("name"),
-                            "found": True
+                            "has_parameters": bool(asset.get("hasParameters")),
+                            "found": True,
                         }
 
-                    # If still not found, the asset might exist but search API has limitations
-                    # Return neutral response (assume might support both)
+                    # Not exposed for consumption, or not in this space. It may
+                    # still exist in the repository, so stay permissive.
                     return {
-                        "supports_analytical": True,  # Assume possible to avoid false negatives
+                        "supports_analytical": True,
+                        "supports_relational": True,
                         "found": False,
                         "note": "Asset not found in catalog search - may still exist"
                     }
@@ -2515,6 +2526,7 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     # If capability check fails entirely, assume it might support both
                     return {
                         "supports_analytical": True,
+                        "supports_relational": True,
                         "found": False,
                         "error": str(e)
                     }
@@ -2522,16 +2534,13 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
             async def find_similar_tables(space, table):
                 """Find similar table names for suggestions (fuzzy matching)"""
                 try:
-                    search_endpoint = f"/api/v1/datasphere/catalog/assets"
-                    # Search for partial matches
-                    search_params = {
-                        "spaceId": space,
-                        "$filter": f"contains(name, '{table[:5]}')" if len(table) >= 5 else f"startswith(name, '{table[:3]}')",
-                        "$top": 5
-                    }
-                    search_result = await datasphere_connector.get(search_endpoint, params=search_params)
-                    return [asset["name"] for asset in search_result.get("value", [])]
-                except:
+                    assets = await _space_assets(space)
+                    stem = table[:5].upper() if len(table) >= 5 else table[:3].upper()
+                    return [
+                        a["name"] for a in assets
+                        if stem in (a.get("name") or "").upper()
+                    ][:5]
+                except Exception:
                     return []
 
             def perform_client_side_aggregation(data, query_str):
@@ -2678,20 +2687,35 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     supports_analytical = asset_capabilities.get("supports_analytical", False)
                     execution_log.append(f"✓ Asset found: type={asset_type}, analytical={supports_analytical}")
 
+            # What the catalog says the asset offers. Absent a catalog entry both
+            # stay True, which keeps the old permissive behaviour.
+            can_analytical = (asset_capabilities or {}).get("supports_analytical", True)
+            can_relational = (asset_capabilities or {}).get("supports_relational", True)
+
             # Step 2: Route based on mode or auto-detection
             if mode == "auto":
                 # Intelligent routing with capability awareness
                 if has_agg and is_sql:
                     # Check if asset supports analytical before routing
-                    if asset_capabilities and not asset_capabilities.get("supports_analytical", True):
+                    if asset_capabilities and not can_analytical:
                         method_used = "relational"  # Will need client-side aggregation
                         execution_log.append("Auto-routing: Aggregations detected but asset doesn't support analytical → query_relational_entity + client-side aggregation")
                     else:
                         method_used = "analytical"
                         execution_log.append("Auto-routing: Detected aggregations → query_analytical_data")
                 elif is_sql and table_name:
-                    method_used = "relational"
-                    execution_log.append("Auto-routing: Detected SQL → query_relational_entity")
+                    # SQL shape says relational, but an analytic model has no
+                    # relational endpoint at all - going there returns 400. The
+                    # asset decides, not the query text.
+                    if not can_relational and can_analytical:
+                        method_used = "analytical"
+                        execution_log.append(
+                            "Auto-routing: SQL detected, but asset offers no relational endpoint "
+                            "→ query_analytical_data"
+                        )
+                    else:
+                        method_used = "relational"
+                        execution_log.append("Auto-routing: Detected SQL → query_relational_entity")
                 else:
                     method_used = "sql"
                     execution_log.append("Auto-routing: Default → execute_query")
@@ -2705,7 +2729,14 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
             try:
                 if method_used == "analytical" and table_name:
                     execution_log.append(f"Attempting query_analytical_data on {table_name}")
-                    endpoint = f"/api/v1/datasphere/consumption/analytical/{space_id}/{table_name}"
+                    # The analytical service exposes entity sets below the asset;
+                    # the asset URL on its own is a service document and answers
+                    # a data request with 400. The entity set carries the asset's
+                    # own name, which is what assetAnalyticalDataUrl points at.
+                    endpoint = (
+                        f"/api/v1/datasphere/consumption/analytical/"
+                        f"{space_id}/{table_name}/{table_name}"
+                    )
                     params = {"$top": min(effective_limit, 10000)}
 
                     # Extract WHERE for $filter
@@ -2978,6 +3009,21 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                             f"✓ Use get_asset_details(space_id=\"{space_id}\", asset_id=\"{table_name}\") to check permissions",
                             "✓ Contact your SAP Datasphere administrator for access"
                         ]
+                        # A 403 on an asset the catalog does not list is almost
+                        # never a credentials problem: the object is deployed but
+                        # not exposed for consumption, so this server may not read
+                        # it while the design-time APIs still see it. Sending the
+                        # user to check OAuth would waste the whole investigation.
+                        if asset_capabilities and not asset_capabilities["found"]:
+                            suggestions.insert(0, (
+                                f"✓ '{table_name}' is not in the catalog of {space_id} - most likely "
+                                "deployed but not exposed for consumption, not a permissions issue"
+                            ))
+                            error_response["not_exposed_hint"] = (
+                                ErrorHelpers.not_visible_to_consumption(
+                                    object_name=table_name, space_id=space_id
+                                ).strip()
+                            )
                     else:
                         suggestions = [
                             f"✓ Verify table exists: search_tables(\"{table_name}\")",
