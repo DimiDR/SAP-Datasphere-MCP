@@ -15,7 +15,22 @@ Eine dritte Datei, `sap-datasphere-mcp/config.json`, gab es früher. Kein Modul 
 
 ## Feldzuordnung
 
-Derselbe OAuth-Client kann beide bedienen — die Client-ID ist in `.env` und `ds-options.json` identisch. Nur der Flow unterscheidet sich.
+**Es braucht zwei OAuth-Clients, nicht einen.** In SAP Datasphere legt man einen OAuth-Client unter *System > Administration > App Integration* mit einem festen Zweck an, und der bestimmt den erlaubten Grant Type:
+
+| Zweck bei der Anlage | Grant Type | Wird verwendet von |
+|---|---|---|
+| *Interactive Usage* | `authorization_code` | CLI (`datasphere login`) |
+| *API Access* | `client_credentials` | dieser MCP-Server |
+
+Ein interaktiver Client, den man in `.env` einträgt, liefert am Token-Endpunkt:
+
+```
+HTTP 401 {"error":"invalid_client","error_description":"Unauthorized grant type"}
+```
+
+Das ist gegen den Demo-Tenant verifiziert. Die Fehlermeldung des Servers lautet dabei nur „Invalid client credentials", was in die falsche Richtung zeigt — die Zugangsdaten sind korrekt, der Grant Type ist es nicht.
+
+Tenant-URL und Token-Endpunkt sind für beide Clients dieselben; nur ID und Secret unterscheiden sich.
 
 | Wert | `.env` (MCP) | `ds-options.json` (CLI) |
 |---|---|---|
