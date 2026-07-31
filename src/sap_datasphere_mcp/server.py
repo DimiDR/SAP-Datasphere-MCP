@@ -2531,6 +2531,60 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                         "error": str(e)
                     }
 
+            # Aggregation happens here, not in the database. The analytical
+            # service accepts OData $apply with HTTP 200 and then ignores it -
+            # it returns every row, unaggregated, with the requested aliases
+            # missing. Its $metadata declares no ApplySupported and no
+            # Aggregatable properties, so there is nothing to push down to.
+            # Client-side is the only correct option, and it is only correct
+            # over the complete result set: an aggregate computed over a
+            # truncated fetch is still a plausible-looking number. Fetches that
+            # reach this cap are therefore reported as partial rather than
+            # presented as an answer.
+            AGGREGATION_FETCH_CAP = 50000
+
+            def build_aggregation_result(method_label, raw_data, base, execution_time):
+                """Aggregate the fetched rows, or hand them back if that fails."""
+                aggregated = perform_client_side_aggregation(raw_data, query)
+
+                if not aggregated:
+                    execution_log.append("⚠️  Client-side aggregation failed - returning raw data")
+                    return {
+                        **base,
+                        "method": f"{method_label} (aggregation failed)",
+                        "query": query,
+                        "execution_time_seconds": round(execution_time, 3),
+                        "rows_returned": len(raw_data),
+                        "data": raw_data,
+                        "warning": "Aggregation could not be performed client-side. Returning raw data."
+                    }
+
+                execution_log.append(
+                    f"✓ Client-side aggregation successful: {len(raw_data)} rows "
+                    f"→ {len(aggregated)} aggregated rows"
+                )
+                result = {
+                    **base,
+                    "method": f"{method_label} + client-side aggregation",
+                    "query": query,
+                    "execution_time_seconds": round(execution_time, 3),
+                    "raw_rows_fetched": len(raw_data),
+                    "rows_returned": len(aggregated),
+                    "data": aggregated
+                }
+
+                if len(raw_data) >= AGGREGATION_FETCH_CAP:
+                    execution_log.append(
+                        f"⚠️  Fetch stopped at the {AGGREGATION_FETCH_CAP} row cap - "
+                        "the aggregate covers only part of the data"
+                    )
+                    result["partial"] = True
+                    result["warning"] = (
+                        f"Only the first {len(raw_data)} rows were read, so this aggregate is "
+                        "incomplete. Narrow the query with a WHERE clause for an exact figure."
+                    )
+                return result
+
             async def find_similar_tables(space, table):
                 """Find similar table names for suggestions (fuzzy matching)"""
                 try:
@@ -2737,7 +2791,12 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                         f"/api/v1/datasphere/consumption/analytical/"
                         f"{space_id}/{table_name}/{table_name}"
                     )
-                    params = {"$top": min(effective_limit, 10000)}
+                    # A LIMIT in an aggregation query bounds the result rows, not
+                    # the input, so aggregating must read past it.
+                    if has_agg:
+                        params = {"$top": AGGREGATION_FETCH_CAP}
+                    else:
+                        params = {"$top": min(effective_limit, 10000)}
 
                     # Extract WHERE for $filter
                     where_match = re.search(r'WHERE\s+(.+?)(?:ORDER BY|GROUP BY|LIMIT|$)', query, re.IGNORECASE)
@@ -2750,16 +2809,26 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     data = await datasphere_connector.get(endpoint, params=params)
                     execution_time = time.time() - start_time
 
-                    result = {
-                        "method": "analytical",
-                        "query": query,
-                        "space_id": space_id,
-                        "table": table_name,
-                        "execution_time_seconds": round(execution_time, 3),
-                        "rows_returned": len(data.get("value", [])),
-                        "data": data.get("value", [])
-                    }
-                    execution_log.append(f"✓ Success with analytical method ({len(result['data'])} rows)")
+                    raw_data = data.get("value", [])
+
+                    if has_agg:
+                        execution_log.append(f"Fetched {len(raw_data)} raw rows for client-side aggregation")
+                        result = build_aggregation_result(
+                            "analytical", raw_data,
+                            {"space_id": space_id, "table": table_name},
+                            execution_time
+                        )
+                    else:
+                        result = {
+                            "method": "analytical",
+                            "query": query,
+                            "space_id": space_id,
+                            "table": table_name,
+                            "execution_time_seconds": round(execution_time, 3),
+                            "rows_returned": len(raw_data),
+                            "data": raw_data
+                        }
+                        execution_log.append(f"✓ Success with analytical method ({len(raw_data)} rows)")
 
                 elif method_used == "relational" and table_name:
                     execution_log.append(f"Attempting query_relational_entity on {table_name}")
@@ -2767,8 +2836,11 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     entity_name = table_name
                     endpoint = f"/api/v1/datasphere/consumption/relational/{space_id}/{asset_id}/{entity_name}"
 
-                    # For aggregation queries, fetch more data for client-side processing
-                    fetch_limit = min(effective_limit * 10 if has_agg else effective_limit, 50000)
+                    # For aggregation queries, fetch more data for client-side processing.
+                    # effective_limit * 10 used to decide this, which made the result
+                    # depend on the LIMIT the caller happened to write: SELECT COUNT(*)
+                    # with no LIMIT read the default page and counted that instead.
+                    fetch_limit = AGGREGATION_FETCH_CAP if has_agg else min(effective_limit, 50000)
                     params = {"$top": fetch_limit}
 
                     # Extract WHERE for $filter
@@ -2796,33 +2868,15 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     # Apply client-side aggregation if this is an aggregation query (v1.0.7 Enhancement)
                     if has_agg:
                         execution_log.append(f"Fetched {len(raw_data)} raw rows for client-side aggregation")
-                        aggregated_data = perform_client_side_aggregation(raw_data, query)
-                        if aggregated_data:
-                            execution_log.append(f"✓ Client-side aggregation successful: {len(raw_data)} rows → {len(aggregated_data)} aggregated rows")
-                            result = {
-                                "method": "relational + client-side aggregation",
-                                "query": query,
+                        result = build_aggregation_result(
+                            "relational", raw_data,
+                            {
                                 "space_id": space_id,
                                 "asset_id": asset_id,
                                 "entity_name": entity_name,
-                                "execution_time_seconds": round(execution_time, 3),
-                                "raw_rows_fetched": len(raw_data),
-                                "rows_returned": len(aggregated_data),
-                                "data": aggregated_data
-                            }
-                        else:
-                            execution_log.append(f"⚠️  Client-side aggregation failed - returning raw data")
-                            result = {
-                                "method": "relational (aggregation failed)",
-                                "query": query,
-                                "space_id": space_id,
-                                "asset_id": asset_id,
-                                "entity_name": entity_name,
-                                "execution_time_seconds": round(execution_time, 3),
-                                "rows_returned": len(raw_data),
-                                "data": raw_data,
-                                "warning": "Aggregation could not be performed client-side. Returning raw data."
-                            }
+                            },
+                            execution_time
+                        )
                     else:
                         result = {
                             "method": "relational",
