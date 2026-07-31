@@ -1704,9 +1704,15 @@ flows, task chains, spaces, users and roles are CLI territory — see
 docs/MCP_VS_CLI.md. Do not try to reshape this tool's CSN into another type.
 
 **Canonical CSN shape:** the generated definition follows
-`examples/local-table.json` and Appendix E of the datasphere-cli skill
-(DataphereCLI repo). If the CLI ever rejects the payload, compare against those
-rather than guessing — they are maintained against the CLI version in use.
+`examples/local-table-orders.json` and Appendix E of the datasphere-cli skill
+(DataphereCLI repo). That example is not just a reference — tests/test_csn_shape.py
+derives this tool's arguments from it and compares the result back, so the two
+cannot drift apart. If the CLI ever rejects the payload, compare against the
+example rather than guessing.
+
+**Column names must be UPPERCASE** (`^[A-Z][A-Z0-9_]*$`). The minimal SAP Help
+example uses a mixed-case `Name`, which this tool rejects on purpose: uppercase
+matches the Open SQL schema convention and needs no quoting in later queries.
 """,
             "inputSchema": {
                 "type": "object",
