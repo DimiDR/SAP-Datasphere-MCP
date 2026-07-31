@@ -52,7 +52,10 @@ Space '{space_id}' does not exist in Datasphere.
 """
 
     @staticmethod
-    def not_visible_to_consumption(object_name: str, space_id: str) -> str:
+    def not_visible_to_consumption(
+        object_name: Optional[str] = None,
+        space_id: Optional[str] = None,
+    ) -> str:
         """Explain the invisible-but-existing case and give the CLI fallback.
 
         This server sees objects through the Consumption and Catalog APIs, which
@@ -60,7 +63,19 @@ Space '{space_id}' does not exist in Datasphere.
         created in the modeler without that flag exists in the repository and is
         simply invisible here — so "not found" must never be reported as "does
         not exist". The design-time APIs behind the CLI still see it.
+
+        Both arguments are optional because the callers differ: a failed lookup
+        knows the object, an empty space listing knows only the space, and the
+        tenant-wide catalog search knows neither. Anything unknown becomes a
+        placeholder rather than a fabricated value.
         """
+        space_arg = f'"{space_id}"' if space_id else '"<SPACE>"'
+        space_flag = space_id if space_id else "<SPACE>"
+        name_filter = f', technical_names="{object_name}"' if object_name else ""
+        name_flag = f' --technical-names "{object_name}"' if object_name else ""
+
+        pick_space = "" if space_id else "- `list_spaces()` first, then per space:\n"
+
         return f"""
 **Before concluding it does not exist:**
 This server only sees objects that are deployed *and* exposed for consumption.
@@ -68,8 +83,11 @@ An object with `@DataWarehouse.consumption.external: false` exists in the
 repository but is invisible here.
 
 Check the repository itself:
-- `list_repository_objects(space_id="{space_id}", technical_names="{object_name}")`
-- or directly: `datasphere objects views list --space {space_id} --technical-names "{object_name}"`
+{pick_space}- `list_repository_objects(space_id={space_arg}{name_filter})`
+- or directly: `datasphere objects views list --space {space_flag}{name_flag}`
+
+`list_repository_objects` sweeps all 18 object types; the CLI line above checks
+views only, so vary the type if you expect a table or an analytic model.
 
 If it turns up there, the object exists and needs to be exposed for consumption —
 that is a modeling change, made in the CLI or the UI, not here."""

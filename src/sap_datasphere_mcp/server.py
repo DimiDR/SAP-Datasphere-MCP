@@ -4494,10 +4494,16 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                 if facet_data:
                     results["facets"] = facet_data
 
+                text = f"Catalog Search Results:\n\n" + json.dumps(results, indent=2)
+                # Zero hits across the whole tenant is the case most likely to be
+                # misread as "does not exist" — the catalog only carries what is
+                # exposed for consumption.
+                if total_count == 0:
+                    text += "\n" + ErrorHelpers.not_visible_to_consumption(object_name=query)
+
                 return [types.TextContent(
                     type="text",
-                    text=f"Catalog Search Results:\n\n" +
-                         json.dumps(results, indent=2)
+                    text=text
                 )]
             except Exception as e:
                 logger.error(f"Catalog search failed: {e}")
@@ -6738,9 +6744,17 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                 )]
             except Exception as e:
                 logger.error(f"Error getting object definition: {str(e)}")
+                message = f"Error getting object definition: {str(e)}"
+                # A 404 here is ambiguous: the object may not exist, or it may
+                # exist in the repository without being exposed for consumption.
+                # Reporting only the status code sends the caller down the wrong
+                # branch, so name the design-time lookup that settles it.
+                error_str = str(e)
+                if "404" in error_str or "Not Found" in error_str:
+                    message += "\n" + ErrorHelpers.not_visible_to_consumption(object_id, space_id)
                 return [types.TextContent(
                     type="text",
-                    text=f"Error getting object definition: {str(e)}"
+                    text=message
                 )]
 
     elif name == "get_deployed_objects":
@@ -6917,10 +6931,15 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     }
                 }
 
+                text = f"Deployed Objects in {space_id}:\n\n" + json.dumps(result, indent=2)
+                # An empty catalog listing for a space that exists is the
+                # classic false negative: objects are deployed but not exposed.
+                if not objects:
+                    text += "\n" + ErrorHelpers.not_visible_to_consumption(space_id=space_id)
+
                 return [types.TextContent(
                     type="text",
-                    text=f"Deployed Objects in {space_id}:\n\n" +
-                         json.dumps(result, indent=2)
+                    text=text
                 )]
             except Exception as e:
                 logger.error(f"Error getting deployed objects: {str(e)}")
