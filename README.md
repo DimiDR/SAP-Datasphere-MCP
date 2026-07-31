@@ -14,12 +14,31 @@
 
 ## 🤝 Relationship to the SAP Datasphere CLI
 
-This server and the `@sap/datasphere-cli` split the work along one line:
+This server and the `@sap/datasphere-cli` are complementary halves, not
+alternatives. They reach **different API families**, and nearly every difference
+follows from that:
 
-| | Owns | Because |
+| | Reaches | Therefore owns |
 |---|---|---|
-| **MCP server** (this repo) | Reading data and metadata, catalog search, profiling | Consumption and Catalog APIs |
-| **CLI** | Creating and changing objects, tenant administration | Design-time and admin APIs |
+| **MCP server** (this repo) | Consumption and Catalog APIs | Reading data and metadata, catalog search, profiling |
+| **CLI** | Design-time and admin APIs | Creating and changing objects, tenant administration |
+
+### What each side does
+
+| Function | MCP | CLI |
+|---|---|---|
+| **Read data rows** | **yes** — `execute_query`, `smart_query`, `query_relational_entity`, `query_analytical_data` | **no** — no command returns table contents |
+| Catalog search, asset lookup | `search_catalog`, `find_assets_by_column`, `get_asset_details`, … | — |
+| Column profiling, distributions, outliers | `analyze_column_distribution` | — |
+| Analytical/relational metadata (dimensions vs. measures, OData→SQL types) | `get_analytical_metadata`, `get_relational_metadata` | — |
+| PII masking, SQL sanitizing, consent gating, audit logging | **yes** | — |
+| Create/change/delete modeling objects (18 types) | local tables only (`create_table`) | **yes** |
+| Spaces, users, global & scoped roles, workload, certificates | read-only or not at all | **yes** |
+| Connections: create/change | read-only (`list_connections`, `test_connection`) | **yes** |
+| Read an object **definition** (CSN) | — | `objects <type> read` |
+| See deployed but non-exposed objects | via CLI (`list_repository_objects`) | `objects <type> list` |
+| Task chains, task logs | `run_task_chain`, `get_task_log`, `get_task_status`, `get_task_history` | `tasks …` |
+| Database users | `create_database_user`, … | `dbusers` |
 
 **The CLI cannot read data rows** — that is this server's reason to exist.
 **This server does not create objects**, apart from local tables (`create_table`),
@@ -27,7 +46,24 @@ because the payload there is derived from data it has already read. Views,
 analytic models, flows, spaces, users and roles belong to the CLI.
 
 Neither writes data rows. Rows arrive through a data/replication flow, a database
-user with a SQL client, or a CSV upload in the Data Builder UI.
+user with a SQL client, or a CSV upload in the Data Builder UI. Neither manages
+folders — those are UI-only.
+
+### How they combine in practice
+
+A typical build-then-verify loop:
+
+1. **CLI** creates the layers — staging/cleansing/integration views, target
+   tables, transformation flows, task chain, analytic model.
+2. **CLI** runs the chain and reports task status.
+3. **MCP** verifies the *result*: row counts, value distributions, whether data
+   quality flags actually fire — everything the CLI structurally cannot see.
+4. Findings flow back into step 1 as CSN changes.
+
+Keep the visibility gap in mind: Consumption and Catalog endpoints only show
+objects that are deployed **and** exposed for consumption. A view that exists in
+the repository but is not exposed is invisible here while the CLI still sees it —
+that is what `list_repository_objects` exists for.
 
 | Guide | Content |
 |---|---|
