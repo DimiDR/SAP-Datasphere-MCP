@@ -32,6 +32,10 @@ Das ist gegen den Demo-Tenant verifiziert. Die Fehlermeldung des Servers lautet 
 
 Tenant-URL und Token-Endpunkt sind für beide Clients dieselben; nur ID und Secret unterscheiden sich.
 
+**Wo die Zugangsdaten auf dieser Maschine liegen:** beide Clients stehen in den Cline-MCP-Einstellungen unter
+`%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json`
+— der Eintrag `sap-datasphere-technical-user` trägt den *API-Access*-Client (der, den `.env` braucht), `sap-datasphere-interactive-user` den CLI-Client. Der interaktive Client steht zusätzlich in `DataphereCLI/ds-options.json` und `DataphereCLI/config.json`. Wer den falschen der beiden nach `.env` kopiert, bekommt den 401 von oben.
+
 | Wert | `.env` (MCP) | `ds-options.json` (CLI) |
 |---|---|---|
 | Tenant-URL | `DATASPHERE_BASE_URL` | `host` |

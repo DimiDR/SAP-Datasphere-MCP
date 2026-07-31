@@ -107,6 +107,15 @@ Zwei Dinge, die dieser Vergleich nicht behaupten soll:
 
 **Sichtbarkeit ist nicht gleich Existenz.** Consumption-/Catalog-Endpunkte zeigen nur Objekte, die deployed *und* für Consumption exponiert sind. Ein im Modeler angelegtes, nicht exponiertes View existiert im Repository, ist für den MCP aber unsichtbar — die CLI sieht es über die Design-Time-APIs trotzdem. Details siehe [CLI_LINEAGE_LOOKUP.md](CLI_LINEAGE_LOOKUP.md).
 
+Gemessen am 2026-07-31 gegen `DIMITRITEST` (Demo-Tenant), mit funktionierendem OAuth-Connector:
+
+| Sicht | Anzahl | Objekte |
+|---|---|---|
+| Katalog (`get_space_assets`) | 5 | `AM_SD_SALES`, `AV_SD_SALES_FACT`, `AV_SD_SALES_ORG_DIM`, `AV_SD_MATERIAL_DIM`, `AV_SD_CUSTOMER_DIM` |
+| Repository (`list_repository_objects`) | 11 | zusätzlich die sechs Basistabellen `SD_CUSTOMER`, `SD_MATERIAL`, `SD_SALES_FACT`, `SD_SALES_ORDER`, `SD_SALES_ORDER_ITEM`, `SD_SALES_ORG` |
+
+Alle elf sind `Deployed`. Die sechs Tabellen fehlen im Katalog nicht wegen eines Fehlers, sondern weil nur die Views und das Analytic Model für Consumption exponiert sind — das ist der Normalfall eines sauber modellierten Space, nicht die Ausnahme. Wer nur den Katalog befragt, hält gut die Hälfte des Space für nicht existent.
+
 ## Quellen
 
 - [Accessing SAP Datasphere via the Command Line](https://help.sap.com/docs/SAP_DATASPHERE/d0ecd6f297ac40249072a44df0549c1a/3f9a42ccde6b4b6aba121e2aab79c36d.html?version=cloud&locale=en-US) — Liste der zehn CLI-Kommandos
