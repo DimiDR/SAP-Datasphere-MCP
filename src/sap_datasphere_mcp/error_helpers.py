@@ -52,6 +52,29 @@ Space '{space_id}' does not exist in Datasphere.
 """
 
     @staticmethod
+    def not_visible_to_consumption(object_name: str, space_id: str) -> str:
+        """Explain the invisible-but-existing case and give the CLI fallback.
+
+        This server sees objects through the Consumption and Catalog APIs, which
+        only expose what is deployed *and* flagged for consumption. An object
+        created in the modeler without that flag exists in the repository and is
+        simply invisible here — so "not found" must never be reported as "does
+        not exist". The design-time APIs behind the CLI still see it.
+        """
+        return f"""
+**Before concluding it does not exist:**
+This server only sees objects that are deployed *and* exposed for consumption.
+An object with `@DataWarehouse.consumption.external: false` exists in the
+repository but is invisible here.
+
+Check the repository itself:
+- `list_repository_objects(space_id="{space_id}", technical_names="{object_name}")`
+- or directly: `datasphere objects views list --space {space_id} --technical-names "{object_name}"`
+
+If it turns up there, the object exists and needs to be exposed for consumption —
+that is a modeling change, made in the CLI or the UI, not here."""
+
+    @staticmethod
     def table_not_found(table_name: str, space_id: str, available_tables: List[dict]) -> str:
         """Generate helpful error message when table is not found"""
 
@@ -66,6 +89,7 @@ Table '{table_name}' not found in space '{space_id}'.
 1. Verify the space ID is correct: list_spaces()
 2. Check if tables exist in other spaces: get_space_info() for each space
 3. Try searching across all spaces: search_tables(search_term="{table_name.split('_')[0].lower()}")
+{ErrorHelpers.not_visible_to_consumption(table_name, space_id)}
 """
 
         table_list = "\n".join(
@@ -105,6 +129,7 @@ Table '{table_name}' not found in space '{space_id}'.
 1. Use get_space_info(space_id="{space_id}") to see all tables
 2. Or search by keyword: search_tables(search_term="customer")
 3. Use the exact table name from the results
+{ErrorHelpers.not_visible_to_consumption(table_name, space_id)}
 """
 
     @staticmethod

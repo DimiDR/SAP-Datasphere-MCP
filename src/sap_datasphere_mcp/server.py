@@ -64,6 +64,18 @@ from .telemetry import TelemetryManager
 # but cannot be parsed — server must not start with broken masking config.
 from .pii_masking import load_policy, apply_masking
 
+# Central runner for every `datasphere` CLI invocation. Handles executable
+# resolution (incl. the Windows .cmd shim), timeouts, secret redaction and
+# error mapping — see cli_runner.py for the auth caveat.
+from .cli_runner import (
+    CLI_OBJECT_TYPES,
+    DEFAULT_OBJECT_TYPES,
+    CLINotFoundError,
+    DatasphereCLIError,
+    cli_status,
+    run_datasphere,
+)
+
 # Load environment variables from .env file
 load_dotenv()
 
@@ -91,6 +103,29 @@ DATASPHERE_CONFIG = {
         "scope": os.getenv('DATASPHERE_SCOPE')
     }
 }
+
+
+def _cli_error_response(exc: DatasphereCLIError, operation: str) -> list:
+    """Render a CLI failure as MCP content with actionable remediation.
+
+    Every CLI-backed tool funnels its failures through here so the agent gets
+    the same diagnosis regardless of which tool tripped. Secrets are already
+    redacted by cli_runner before they reach this point.
+    """
+    lines = [f"Error {operation}: {exc.message}"]
+
+    if exc.remediation:
+        lines.append("")
+        lines.append("What to try:")
+        lines.extend(f"{i}. {step}" for i, step in enumerate(exc.remediation, 1))
+
+    stderr = getattr(exc, "stderr", "")
+    if stderr:
+        lines.append("")
+        lines.append(f"CLI output: {stderr}")
+
+    return [types.TextContent(type="text", text="\n".join(lines))]
+
 
 # Log configuration mode
 logger.info(f"=" * 80)
@@ -948,36 +983,57 @@ async def handle_list_tools() -> list[Tool]:
         # Phase 3.2: Repository Object Discovery Tools
         Tool(
             name="list_repository_objects",
-            description="Browse all repository objects in a SAP Datasphere space including tables, views, analytical models, data flows, and transformations. This tool provides comprehensive metadata, dependency information, and lineage for design-time objects. Use this for object inventory, data cataloging, and understanding what assets exist in a space.",
+            description=(
+                "List design-time objects in a space by reading the REPOSITORY through the "
+                "Datasphere CLI — not the Catalog API. Use this when an object is expected "
+                "but does not show up in search_catalog, get_space_assets or smart_query: "
+                "those only see objects that are deployed AND exposed for consumption, while "
+                "this tool also sees objects with `@DataWarehouse.consumption.external: false`. "
+                "Also the right tool for a true inventory of what a space actually contains. "
+                "Requires the CLI to be installed and logged in — check with datasphere_cli_status. "
+                "Costs one CLI call per object type, so keep object_types narrow."
+            ),
             inputSchema={
                 "type": "object",
                 "properties": {
                     "space_id": {
                         "type": "string",
-                        "description": "Space identifier (e.g., 'SAP_CONTENT', 'SALES_ANALYTICS')"
+                        "description": "Space identifier (e.g., 'SAP_CONTENT', 'DIMITRITEST')"
                     },
                     "object_types": {
                         "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Filter by object types: Table, View, AnalyticalModel, DataFlow, Transformation, StoredProcedure, CalculationView, Hierarchy, Entity, Association"
+                        "items": {"type": "string", "enum": CLI_OBJECT_TYPES + ["all"]},
+                        "description": (
+                            "CLI object types to list. Default: views, local-tables, "
+                            "analytic-models. Use [\"all\"] to sweep all 18 types (slow: one "
+                            "CLI call each). Valid: " + ", ".join(CLI_OBJECT_TYPES)
+                        )
+                    },
+                    "technical_names": {
+                        "type": "string",
+                        "description": (
+                            "Comma-separated technical names to look for, e.g. "
+                            "'MY_VIEW,MY_TABLE'. The fastest way to answer "
+                            "'does this object exist at all?'"
+                        )
                     },
                     "status_filter": {
                         "type": "string",
-                        "description": "Filter by status: Active, Inactive, Draft, Deployed"
+                        "description": "Filter by deployment status, e.g. 'Deployed' or 'Changed'"
                     },
                     "include_dependencies": {
                         "type": "boolean",
-                        "description": "Include dependency information (upstream and downstream objects)",
+                        "description": "Accepted for compatibility; the CLI list command returns no dependency data",
                         "default": False
                     },
                     "top": {
                         "type": "integer",
-                        "description": "Maximum number of results to return (default: 50, max: 500)",
+                        "description": "Maximum results per object type (CLI default: 25)",
                         "default": 50
                     },
                     "skip": {
                         "type": "integer",
-                        "description": "Number of results to skip for pagination (default: 0)",
+                        "description": "Number of results to skip per object type, for pagination",
                         "default": 0
                     }
                 },
@@ -1126,6 +1182,12 @@ async def handle_list_tools() -> list[Tool]:
             name="create_table",
             description=enhanced["create_table"]["description"],
             inputSchema=enhanced["create_table"]["inputSchema"]
+        ),
+        # CLI interoperability — preflight for the CLI-backed tools
+        Tool(
+            name="datasphere_cli_status",
+            description=enhanced["datasphere_cli_status"]["description"],
+            inputSchema=enhanced["datasphere_cli_status"]["inputSchema"]
         )
         # Phase 6 & 7 tools removed - endpoints not available as REST APIs (return HTML instead of JSON)
     ]
@@ -1146,11 +1208,13 @@ async def handle_list_tools() -> list[Tool]:
             "test_analytical_endpoints",
         })
 
-    # In lean mode, also hide redundant/overlapping tools
+    # In lean mode, also hide redundant/overlapping tools.
+    # list_repository_objects is deliberately NOT hidden any more: since it reads
+    # the repository through the CLI it is the only tool that sees objects not
+    # exposed for consumption, so it no longer overlaps with the catalog tools.
     if _profile != "full":
         _hidden.update({
             "search_repository",
-            "list_repository_objects",
             "get_repository_search_metadata",
             "get_relational_odata_service",
             "get_analytical_service_document",
@@ -2968,6 +3032,30 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                      f"Mode: {mode}"
             )]
 
+    elif name == "datasphere_cli_status":
+        # Deliberately independent of USE_MOCK_DATA: this reports the state of
+        # the local CLI installation, not anything about the tenant.
+        status = cli_status()
+
+        if not status["cli_available"]:
+            headline = (
+                "The Datasphere CLI is NOT available — CLI-backed tools "
+                "(create_table, all *_database_user* tools) cannot run."
+            )
+        elif not status["authenticated"]:
+            headline = (
+                "The CLI is installed but has NO valid session — CLI-backed "
+                "tools will fail. An agent cannot fix this; the login is "
+                "interactive and must be run by the user."
+            )
+        else:
+            headline = "The Datasphere CLI is ready."
+
+        return [types.TextContent(
+            type="text",
+            text=f"{headline}\n\n" + json.dumps(status, indent=2)
+        )]
+
     elif name == "list_database_users":
         space_id = arguments["space_id"]
         output_file = arguments.get("output_file")
@@ -3005,20 +3093,12 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
         else:
             # Real CLI execution
             try:
-                import subprocess
-
-                logger.info(f"Executing CLI: datasphere dbusers list --space {space_id}")
-
-                # Execute datasphere CLI command
-                result = subprocess.run(
-                    ["datasphere", "dbusers", "list", "--space", space_id],
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                    timeout=30
+                result = run_datasphere(
+                    ["dbusers", "list", "--space", space_id],
+                    timeout=30,
+                    context="listing database users",
                 )
 
-                # Parse CLI output (assuming JSON format)
                 cli_output = result.stdout.strip()
 
                 if not cli_output:
@@ -3031,16 +3111,9 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                              f"Use list_spaces to see available spaces."
                     )]
 
-                # Try to parse as JSON
-                try:
-                    users_data = json.loads(cli_output)
-                except json.JSONDecodeError:
-                    # If not JSON, return raw output
-                    users_data = {"raw_output": cli_output}
-
                 response = {
                     "space_id": space_id,
-                    "users": users_data,
+                    "users": result.data,
                     "source": "SAP Datasphere CLI"
                 }
 
@@ -3054,34 +3127,8 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                          json.dumps(response, indent=2)
                 )]
 
-            except subprocess.CalledProcessError as e:
-                logger.error(f"CLI command failed: {e.stderr}")
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error listing database users: {e.stderr}\n\n"
-                         f"Command: datasphere dbusers list --space {space_id}\n"
-                         f"Exit code: {e.returncode}\n\n"
-                         f"Troubleshooting:\n"
-                         f"1. Ensure datasphere CLI is installed and in PATH\n"
-                         f"2. Verify CLI is authenticated (run: datasphere login)\n"
-                         f"3. Check space ID is correct (run: datasphere spaces list)\n"
-                         f"4. Verify permissions to list database users"
-                )]
-            except FileNotFoundError:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: datasphere CLI not found.\n\n"
-                         f"Please install the SAP Datasphere CLI:\n"
-                         f"1. Download from: https://help.sap.com/docs/SAP_DATASPHERE\n"
-                         f"2. Ensure it's in your system PATH\n"
-                         f"3. Authenticate with: datasphere login"
-                )]
-            except subprocess.TimeoutExpired:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: CLI command timed out after 30 seconds.\n\n"
-                         f"The space may have many users, or the CLI is unresponsive."
-                )]
+            except DatasphereCLIError as e:
+                return _cli_error_response(e, "listing database users")
             except Exception as e:
                 logger.error(f"Unexpected error listing database users: {e}")
                 return [types.TextContent(
@@ -3136,7 +3183,6 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
         else:
             # Real CLI execution
             try:
-                import subprocess
                 import tempfile
                 import os
 
@@ -3148,31 +3194,21 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     temp_file_path = temp_file.name
 
                 try:
-                    # Execute datasphere CLI command
-                    cmd = [
-                        "datasphere", "dbusers", "create",
-                        "--space", space_id,
-                        "--databaseuser", database_user_id,
-                        "--file-path", temp_file_path
-                    ]
-
-                    logger.info(f"Executing CLI: {' '.join(cmd)}")
-
-                    result_proc = subprocess.run(
-                        cmd,
-                        capture_output=True,
-                        text=True,
-                        check=True,
-                        timeout=60
+                    result_proc = run_datasphere(
+                        [
+                            "dbusers", "create",
+                            "--space", space_id,
+                            "--databaseuser", database_user_id,
+                            "--file-path", temp_file_path,
+                        ],
+                        timeout=60,
+                        context="creating the database user",
                     )
 
-                    cli_output = result_proc.stdout.strip()
-
-                    # Try to parse CLI output
-                    try:
-                        result_data = json.loads(cli_output)
-                    except json.JSONDecodeError:
-                        result_data = {"raw_output": cli_output}
+                    # Raw output is kept: this command returns the generated
+                    # credentials, which the caller legitimately needs. Only the
+                    # log and error paths are redacted.
+                    result_data = result_proc.data
 
                     response = {
                         "status": "SUCCESS",
@@ -3198,28 +3234,8 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     if os.path.exists(temp_file_path):
                         os.unlink(temp_file_path)
 
-            except subprocess.CalledProcessError as e:
-                logger.error(f"CLI command failed: {e.stderr}")
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error creating database user: {e.stderr}\n\n"
-                         f"Command failed with exit code: {e.returncode}\n\n"
-                         f"Troubleshooting:\n"
-                         f"1. Verify user_definition format matches SAP requirements\n"
-                         f"2. Check permissions to create database users\n"
-                         f"3. Ensure user doesn't already exist\n"
-                         f"4. Verify space ID is correct"
-                )]
-            except FileNotFoundError:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: datasphere CLI not found. Please install and configure the CLI."
-                )]
-            except subprocess.TimeoutExpired:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: CLI command timed out after 60 seconds."
-                )]
+            except DatasphereCLIError as e:
+                return _cli_error_response(e, "creating the database user")
             except Exception as e:
                 logger.error(f"Unexpected error creating database user: {e}")
                 return [types.TextContent(
@@ -3290,34 +3306,21 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
         else:
             # Real CLI execution
             try:
-                import subprocess
-
                 logger.info(f"Resetting password for database user {database_user_id} in space {space_id}")
 
-                # Execute datasphere CLI command
-                cmd = [
-                    "datasphere", "dbusers", "password", "reset",
-                    "--space", space_id,
-                    "--databaseuser", database_user_id
-                ]
-
-                logger.info(f"Executing CLI: {' '.join(cmd)}")
-
-                result_proc = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                    timeout=60
+                result_proc = run_datasphere(
+                    [
+                        "dbusers", "password", "reset",
+                        "--space", space_id,
+                        "--databaseuser", database_user_id,
+                    ],
+                    timeout=60,
+                    context="resetting the database user password",
                 )
 
-                cli_output = result_proc.stdout.strip()
-
-                # Try to parse CLI output
-                try:
-                    result_data = json.loads(cli_output)
-                except json.JSONDecodeError:
-                    result_data = {"raw_output": cli_output}
+                # Raw output is kept: it carries the new password, which the
+                # caller needs. Log and error paths are redacted by cli_runner.
+                result_data = result_proc.data
 
                 response = {
                     "status": "SUCCESS",
@@ -3338,27 +3341,8 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                          json.dumps(response, indent=2)
                 )]
 
-            except subprocess.CalledProcessError as e:
-                logger.error(f"CLI command failed: {e.stderr}")
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error resetting password: {e.stderr}\n\n"
-                         f"Command failed with exit code: {e.returncode}\n\n"
-                         f"Troubleshooting:\n"
-                         f"1. Verify user exists (use list_database_users)\n"
-                         f"2. Check permissions to reset passwords\n"
-                         f"3. Ensure CLI is authenticated"
-                )]
-            except FileNotFoundError:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: datasphere CLI not found. Please install and configure the CLI."
-                )]
-            except subprocess.TimeoutExpired:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: CLI command timed out after 60 seconds."
-                )]
+            except DatasphereCLIError as e:
+                return _cli_error_response(e, "resetting the database user password")
             except Exception as e:
                 logger.error(f"Unexpected error resetting password: {e}")
                 return [types.TextContent(
@@ -3426,7 +3410,6 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
         else:
             # Real CLI execution
             try:
-                import subprocess
                 import tempfile
                 import os
 
@@ -3438,31 +3421,18 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     temp_file_path = temp_file.name
 
                 try:
-                    # Execute datasphere CLI command
-                    cmd = [
-                        "datasphere", "dbusers", "update",
-                        "--space", space_id,
-                        "--databaseuser", database_user_id,
-                        "--file-path", temp_file_path
-                    ]
-
-                    logger.info(f"Executing CLI: {' '.join(cmd)}")
-
-                    result_proc = subprocess.run(
-                        cmd,
-                        capture_output=True,
-                        text=True,
-                        check=True,
-                        timeout=60
+                    result_proc = run_datasphere(
+                        [
+                            "dbusers", "update",
+                            "--space", space_id,
+                            "--databaseuser", database_user_id,
+                            "--file-path", temp_file_path,
+                        ],
+                        timeout=60,
+                        context="updating the database user",
                     )
 
-                    cli_output = result_proc.stdout.strip()
-
-                    # Try to parse CLI output
-                    try:
-                        result_data = json.loads(cli_output)
-                    except json.JSONDecodeError:
-                        result_data = {"raw_output": cli_output}
+                    result_data = result_proc.data
 
                     response = {
                         "status": "SUCCESS",
@@ -3488,33 +3458,8 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     if os.path.exists(temp_file_path):
                         os.unlink(temp_file_path)
 
-            except subprocess.CalledProcessError as e:
-                logger.error(f"CLI command failed: {e.stderr}")
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error updating user: {e.stderr}\n\n"
-                         f"Command failed with exit code: {e.returncode}\n\n"
-                         f"Troubleshooting:\n"
-                         f"1. Verify user exists (use list_database_users)\n"
-                         f"2. Check updated_definition JSON format is correct\n"
-                         f"3. Ensure you have permissions to update users\n"
-                         f"4. Verify datasphere CLI is configured correctly"
-                )]
-
-            except FileNotFoundError:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: SAP Datasphere CLI not found.\n\n"
-                         f"Please install the datasphere CLI:\n"
-                         f"https://help.sap.com/docs/SAP_DATASPHERE/cli"
-                )]
-
-            except subprocess.TimeoutExpired:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: User update timed out after 60 seconds.\n\n"
-                         f"This may indicate a slow network or server issue."
-                )]
+            except DatasphereCLIError as e:
+                return _cli_error_response(e, "updating the database user")
 
             except Exception as e:
                 logger.error(f"Unexpected error updating user: {e}")
@@ -3599,38 +3544,25 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
         else:
             # Real CLI execution
             try:
-                import subprocess
-
                 logger.info(f"Deleting database user {database_user_id} in space {space_id} (force={force})")
 
-                # Build CLI command
-                cmd = [
-                    "datasphere", "dbusers", "delete",
+                cli_args = [
+                    "dbusers", "delete",
                     "--space", space_id,
-                    "--databaseuser", database_user_id
+                    "--databaseuser", database_user_id,
                 ]
 
                 # Add --force flag if confirmed
                 if force:
-                    cmd.append("--force")
+                    cli_args.append("--force")
 
-                logger.info(f"Executing CLI: {' '.join(cmd)}")
-
-                result_proc = subprocess.run(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                    timeout=60
+                result_proc = run_datasphere(
+                    cli_args,
+                    timeout=60,
+                    context="deleting the database user",
                 )
 
-                cli_output = result_proc.stdout.strip()
-
-                # Try to parse CLI output
-                try:
-                    result_data = json.loads(cli_output)
-                except json.JSONDecodeError:
-                    result_data = {"raw_output": cli_output}
+                result_data = result_proc.data
 
                 response = {
                     "status": "SUCCESS",
@@ -3649,11 +3581,12 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                          json.dumps(response, indent=2)
                 )]
 
-            except subprocess.CalledProcessError as e:
-                logger.error(f"CLI command failed: {e.stderr}")
-
-                # Check if error is confirmation required
-                if "confirmation" in e.stderr.lower() or "force" in e.stderr.lower():
+            except DatasphereCLIError as e:
+                # Preserved special case: the CLI refuses the deletion until it
+                # is confirmed, which is a prompt for the caller rather than a
+                # fault. getattr because only CLICommandError carries stderr.
+                stderr = getattr(e, "stderr", "") or ""
+                if "confirmation" in stderr.lower() or "force" in stderr.lower():
                     return [types.TextContent(
                         type="text",
                         text=f">>> Confirmation Required <<<\n\n"
@@ -3671,31 +3604,7 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                              f"To confirm deletion, call this tool again with 'force': true"
                     )]
 
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error deleting user: {e.stderr}\n\n"
-                         f"Command failed with exit code: {e.returncode}\n\n"
-                         f"Troubleshooting:\n"
-                         f"1. Verify user exists (use list_database_users)\n"
-                         f"2. If deletion requires confirmation, add 'force': true\n"
-                         f"3. Check you have permissions to delete users\n"
-                         f"4. Verify datasphere CLI is configured correctly"
-                )]
-
-            except FileNotFoundError:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: SAP Datasphere CLI not found.\n\n"
-                         f"Please install the datasphere CLI:\n"
-                         f"https://help.sap.com/docs/SAP_DATASPHERE/cli"
-                )]
-
-            except subprocess.TimeoutExpired:
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error: User deletion timed out after 60 seconds.\n\n"
-                         f"This may indicate a slow network or server issue."
-                )]
+                return _cli_error_response(e, "deleting the database user")
 
             except Exception as e:
                 logger.error(f"Unexpected error deleting user: {e}")
@@ -6445,6 +6354,7 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
     elif name == "list_repository_objects":
         space_id = arguments["space_id"]
         object_types = arguments.get("object_types")
+        technical_names = arguments.get("technical_names")
         status_filter = arguments.get("status_filter")
         include_dependencies = arguments.get("include_dependencies", False)
         top = arguments.get("top", 50)
@@ -6590,64 +6500,104 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                      f"\n\nNote: This is mock data. Set USE_MOCK_DATA=false for real repository data."
             )]
         else:
-            if not datasphere_connector:
+            # Reads the *repository* through the CLI's design-time APIs, not the
+            # Catalog API. That is the entire point of this tool: the Catalog only
+            # shows objects deployed AND exposed for consumption, so anything with
+            # `@DataWarehouse.consumption.external: false` is invisible to every
+            # other tool here. See docs/CLI_LINEAGE_LOOKUP.md.
+            requested = object_types or list(DEFAULT_OBJECT_TYPES)
+            if any(str(t).lower() == "all" for t in requested):
+                requested = list(CLI_OBJECT_TYPES)
+
+            unknown = [t for t in requested if t not in CLI_OBJECT_TYPES]
+            if unknown:
                 return [types.TextContent(
                     type="text",
-                    text="Error: OAuth connector not initialized. Cannot list repository objects."
+                    text=f"Unknown object type(s): {', '.join(unknown)}\n\n"
+                         f"Valid types (CLI naming, 18 total):\n"
+                         + "\n".join(f"  - {t}" for t in CLI_OBJECT_TYPES)
+                         + "\n\nUse [\"all\"] to sweep every type (slower: one CLI call each)."
                 )]
 
-            try:
-                # Fixed: Repository APIs are UI endpoints; use Catalog spaces/assets API instead
-                endpoint = f"/api/v1/datasphere/consumption/catalog/spaces('{space_id}')/assets"
-                params = {"$top": top, "$skip": skip}
+            objects = []
+            type_counts = {}
+            failures = []
 
-                # Build filter expression
-                filters = []
-                if object_types:
-                    type_filters = " or ".join([f"assetType eq '{t}'" for t in object_types])
-                    filters.append(f"({type_filters})")
+            for object_type in requested:
+                cli_args = [
+                    "objects", object_type, "list",
+                    "--space", space_id,
+                    "--select", "technicalName,status",
+                    "--top", str(top),
+                    "--skip", str(skip),
+                ]
+                if technical_names:
+                    cli_args += ["--technical-names", technical_names]
                 if status_filter:
-                    filters.append(f"status eq '{status_filter}'")
-                if filters:
-                    params["$filter"] = " and ".join(filters)
+                    # CLI expects OData filter syntax, e.g. "status eq Deployed"
+                    cli_args += ["--filter", f"status eq {status_filter}"]
 
-                # Note: dependencies expansion may not be available in Catalog API
-                # if include_dependencies:
-                #     params["$expand"] = "dependencies"
+                try:
+                    result_proc = run_datasphere(
+                        cli_args,
+                        timeout=60,
+                        context=f"listing {object_type} in space '{space_id}'",
+                    )
+                except CLINotFoundError as e:
+                    # No point retrying this for 17 more types.
+                    return _cli_error_response(e, "listing repository objects")
+                except DatasphereCLIError as e:
+                    # A single type failing must not sink the whole sweep — some
+                    # types are unavailable depending on tenant licensing.
+                    failures.append({
+                        "object_type": object_type,
+                        "error": e.message,
+                    })
+                    continue
 
-                # Use the .get() method from DatasphereAuthConnector
-                data = await datasphere_connector.get(endpoint, params=params)
+                payload = result_proc.data
+                if isinstance(payload, dict):
+                    items = payload.get("value") or payload.get("objects") or []
+                    # A single object comes back unwrapped.
+                    if not items and "technicalName" in payload:
+                        items = [payload]
+                elif isinstance(payload, list):
+                    items = payload
+                else:
+                    items = []
 
-                # Build summary
-                objects = data.get("value", [])
-                type_counts = {}
-                for obj in objects:
-                    obj_type = obj.get("objectType", "Unknown")
-                    type_counts[obj_type] = type_counts.get(obj_type, 0) + 1
+                for item in items:
+                    if isinstance(item, dict):
+                        item = {**item, "objectType": object_type}
+                    else:
+                        item = {"technicalName": item, "objectType": object_type}
+                    objects.append(item)
 
-                result = {
-                    "space_id": space_id,
-                    "objects": objects,
-                    "returned_count": len(objects),
-                    "has_more": len(objects) == top,
-                    "summary": {
-                        "total_objects": len(objects),
-                        "by_type": type_counts
-                    }
-                }
+                type_counts[object_type] = len(items)
 
-                return [types.TextContent(
-                    type="text",
-                    text=f"Repository Objects in {space_id}:\n\n" +
-                         json.dumps(result, indent=2)
-                )]
+            result = {
+                "space_id": space_id,
+                "source": "SAP Datasphere CLI (design-time repository)",
+                "searched_types": requested,
+                "objects": objects,
+                "returned_count": len(objects),
+                "summary": {
+                    "total_objects": len(objects),
+                    "by_type": type_counts,
+                },
+                "note": (
+                    "Read from the repository, so this includes objects not exposed "
+                    "for consumption — which the catalog-based tools cannot see."
+                ),
+            }
+            if failures:
+                result["failed_types"] = failures
 
-            except Exception as e:
-                logger.error(f"Error listing repository objects: {str(e)}")
-                return [types.TextContent(
-                    type="text",
-                    text=f"Error listing repository objects: {str(e)}"
-                )]
+            return [types.TextContent(
+                type="text",
+                text=f"Repository Objects in {space_id}:\n\n" +
+                     json.dumps(result, indent=2)
+            )]
 
     elif name == "get_object_definition":
         space_id = arguments["space_id"]
@@ -7974,16 +7924,24 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                      "\n".join(f"- {err}" for err in column_errors)
             )]
 
-        # Build full CSN definition
+        # Build full CSN definition.
+        # The `definitions` key must be the bare technical name, NOT a
+        # space-qualified one: `objects local-tables create` has no
+        # --technical-name flag, so this key is what names the created object.
+        # Matches the documented example `{"definitions":{"T1":…}}`, see
+        # https://help.sap.com/docs/SAP_DATASPHERE/d0ecd6f297ac40249072a44df0549c1a/e3b2cbef9d1f4b38b51c64fe9e88c0aa.html
         fully_qualified = f"{space_id}.{table_name}"
         csn_definition = {
             "definitions": {
-                fully_qualified: {
+                table_name: {
                     "kind": "entity",
                     "@EndUserText.label": label,
                     "@ObjectModel.modelingPattern": {
                         "#": "DATA_STRUCTURE"
                     },
+                    "@ObjectModel.supportedCapabilities": [
+                        {"#": "DATA_STRUCTURE"}
+                    ],
                     "@EndUserText.description": description,
                     "elements": csn_elements
                 }
@@ -8028,22 +7986,9 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
 
         # ─── Real mode: call datasphere CLI ───────────────────────────────
         try:
-            import subprocess
             import tempfile
-            import shutil as _shutil
 
-            # On Windows the CLI is typically installed as `datasphere.cmd`
-            # (npm shim). Python's subprocess without shell=True does NOT
-            # resolve .cmd/.bat files on PATH, so we resolve the absolute
-            # path up-front. Falls back to plain "datasphere" on POSIX.
-            datasphere_exe = (
-                _shutil.which("datasphere")
-                or _shutil.which("datasphere.cmd")
-                or _shutil.which("datasphere.exe")
-                or "datasphere"
-            )
-
-            logger.info(f"Creating table {fully_qualified} via datasphere CLI ({datasphere_exe})")
+            logger.info(f"Creating table {fully_qualified} via datasphere CLI")
 
             # Write CSN definition to temporary file
             with tempfile.NamedTemporaryFile(
@@ -8053,42 +7998,34 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                 temp_file_path = temp_file.name
 
             try:
-                # Step 1: Create the object
-                create_cmd = [
-                    datasphere_exe, "objects", "create",
+                # `datasphere objects <object-type> create` — the object-type
+                # segment (`local-tables`) is mandatory.
+                #
+                # NOTE: `create` takes NO --technical-name (unlike `read`/`update`).
+                # Verified against CLI 2026.14.0 `--help`: on `create` the short
+                # flag -i is --input, whereas on `update` -i is --technical-name.
+                # The object name comes solely from the `definitions` key, which is
+                # why that key must be the bare table name. The CLI reports every
+                # failure as the same generic message, so an unknown option here
+                # would fail silently and untraceably — do not add flags unverified.
+                #
+                # The command deploys by default; --no-deploy suppresses that, so
+                # there is no separate deploy call.
+                create_args = [
+                    "objects", "local-tables", "create",
                     "--space", space_id,
                     "--file-path", temp_file_path
                 ]
-                logger.info(f"Executing CLI: {' '.join(create_cmd)}")
+                if not deploy:
+                    create_args.append("--no-deploy")
 
-                create_proc = subprocess.run(
-                    create_cmd,
-                    capture_output=True,
-                    text=True,
-                    check=True,
-                    timeout=90
+                create_proc = run_datasphere(
+                    create_args,
+                    timeout=180 if deploy else 90,
+                    context=f"creating table '{table_name}'",
                 )
 
                 create_output = create_proc.stdout.strip()
-
-                # Step 2: Optionally deploy
-                deploy_output = None
-                if deploy:
-                    deploy_cmd = [
-                        datasphere_exe, "spaces", "deploy",
-                        "--space", space_id,
-                        "--objects", table_name
-                    ]
-                    logger.info(f"Executing CLI: {' '.join(deploy_cmd)}")
-
-                    deploy_proc = subprocess.run(
-                        deploy_cmd,
-                        capture_output=True,
-                        text=True,
-                        check=True,
-                        timeout=120
-                    )
-                    deploy_output = deploy_proc.stdout.strip()
 
                 response = {
                     "status": "SUCCESS",
@@ -8101,8 +8038,7 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     "primary_keys": primary_keys,
                     "deployed": deploy,
                     "cli_output": {
-                        "create": create_output,
-                        "deploy": deploy_output
+                        "create": create_output
                     },
                     "next_steps": [
                         f"Query: smart_query(space_id='{space_id}', query='SELECT * FROM {table_name} LIMIT 10')",
@@ -8120,32 +8056,14 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                 if _os.path.exists(temp_file_path):
                     _os.unlink(temp_file_path)
 
-        except subprocess.CalledProcessError as e:
-            logger.error(f"CLI command failed: {e.stderr}")
-            return [types.TextContent(
-                type="text",
-                text=f"Error creating table: {e.stderr}\n\n"
-                     f"Command failed with exit code: {e.returncode}\n\n"
-                     f"Troubleshooting:\n"
-                     f"1. Ensure `datasphere` CLI is installed (see: "
-                     f"https://help.sap.com/docs/SAP_DATASPHERE/cli)\n"
-                     f"2. Authenticate: `datasphere login`\n"
-                     f"3. Verify space '{space_id}' exists and you have modeler/admin role\n"
-                     f"4. Ensure table '{table_name}' doesn't already exist\n"
-                     f"5. Check the generated CSN definition (returned in mock mode)"
-            )]
-        except FileNotFoundError:
-            return [types.TextContent(
-                type="text",
-                text=f"Error: datasphere CLI not found on PATH.\n\n"
-                     f"Install from: https://help.sap.com/docs/SAP_DATASPHERE/cli\n"
-                     f"Then: `datasphere login`"
-            )]
-        except subprocess.TimeoutExpired:
-            return [types.TextContent(
-                type="text",
-                text=f"Error: CLI command timed out. Table creation/deploy exceeded timeout."
-            )]
+        except DatasphereCLIError as e:
+            # Two causes specific to this tool, on top of the generic remediation.
+            e.remediation = list(e.remediation) + [
+                f"Verify table '{table_name}' does not already exist — "
+                f"create fails on a name collision.",
+                f"Check that you hold a modeler or admin role in space '{space_id}'.",
+            ]
+            return _cli_error_response(e, f"creating table '{table_name}'")
         except Exception as e:
             logger.error(f"Unexpected error creating table: {e}")
             return [types.TextContent(

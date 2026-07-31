@@ -148,6 +148,16 @@ class AuthorizationManager:
             risk_level="low"
         ),
 
+        # CLI interoperability — reports local CLI state, touches no tenant data
+        "datasphere_cli_status": ToolPermission(
+            tool_name="datasphere_cli_status",
+            permission_level=PermissionLevel.READ,
+            category=ToolCategory.METADATA,
+            requires_consent=False,
+            description="Report whether the Datasphere CLI is installed, configured and logged in",
+            risk_level="low"
+        ),
+
         # Database user management operations (high risk - require consent)
         "list_database_users": ToolPermission(
             tool_name="list_database_users",

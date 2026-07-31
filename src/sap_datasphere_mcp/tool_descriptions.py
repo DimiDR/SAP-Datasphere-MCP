@@ -12,6 +12,48 @@ class ToolDescriptions:
     """Enhanced descriptions for all MCP tools"""
 
     @staticmethod
+    def datasphere_cli_status() -> Dict:
+        """Enhanced description for datasphere_cli_status tool"""
+        return {
+            "description": """Check whether the SAP Datasphere CLI is installed, configured and logged in.
+
+**Use this tool when:**
+- A CLI-backed tool failed and you need to know why (`create_table`, any `*_database_user*` tool)
+- The user asks to create or change an object — check the CLI is usable before promising anything
+- Diagnosing "datasphere CLI not found" or authentication errors
+
+**Background — two separate identities:**
+This server reads data through the Consumption/Catalog APIs using its own OAuth
+technical user. Creating objects and administering the tenant is the CLI's job,
+and the CLI keeps a *separate* session (interactive browser login). A working
+MCP connection therefore says nothing about whether CLI-backed tools will work.
+
+**What you'll get:**
+- `cli_available` / `cli_path` — is the executable there, and which one
+- `version` — installed CLI version (verify command syntax against it)
+- `host` — the tenant the CLI is configured against
+- `authenticated` — whether a valid session exists
+- `notes` — plain-language diagnosis and next steps
+
+**Important:** if `authenticated` is false, the fix is an *interactive* login that
+an agent cannot perform. Ask the user to run it themselves:
+`datasphere login --options-file ds-options.json --force`
+
+**Division of labour:** for anything this server cannot do — creating views,
+analytic models, flows, task chains, spaces, users, roles — the answer is a CLI
+command, not an MCP tool. See docs/MCP_VS_CLI.md.
+
+**Safety:** never returns tokens or secrets. Session validity is checked with
+`config secrets check`, which reports consistency without disclosing values.
+""",
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+                "required": []
+            }
+        }
+
+    @staticmethod
     def list_spaces() -> Dict:
         """Enhanced description for list_spaces tool"""
         return {
@@ -1284,6 +1326,12 @@ This tool combines space_id and asset_id into an OData compound key format:
 - Creation and modification timestamps
 - Asset counts and pagination info
 
+**This list is not the whole space.** It comes from the Catalog API, which only
+shows objects that are deployed *and* exposed for consumption. Objects created in
+the modeler without that flag exist but do not appear here. If something you
+expect is missing, check the repository with `list_repository_objects` before
+telling the user it does not exist.
+
 **Required parameters:**
 - space_id: The space to browse (e.g., 'SAP_CONTENT')
 
@@ -1579,8 +1627,9 @@ This tool combines space_id and asset_id into an OData compound key format:
 **What it does:**
 1. Builds a Datasphere object definition (CSN-style JSON) from your column list
 2. Writes it to a temporary file
-3. Calls the Datasphere CLI: `datasphere objects create --space <id> --file-path <def.json>`
-4. Optionally deploys the object so it becomes queryable: `datasphere spaces deploy --space <id> --objects <table>`
+3. Calls the Datasphere CLI: `datasphere objects local-tables create --space <id> --file-path <def.json>`
+   (the table name comes from the `definitions` key in the JSON, not from a flag)
+4. The CLI deploys the object by default so it becomes queryable; `deploy=false` adds `--no-deploy`
 5. Returns the created table metadata
 
 **Required parameters:**
@@ -1645,9 +1694,19 @@ This tool combines space_id and asset_id into an OData compound key format:
 - Column names are validated identically
 - Data types are checked against a whitelist
 - HIGH-RISK: requires consent, all actions are audit-logged
-- Idempotency: fails if the table already exists (use datasphere objects update / delete first)
+- Idempotency: fails if the table already exists (use datasphere objects local-tables update / delete first)
 
-**Note:** Corresponds to CLI: `datasphere objects create --space <id> --file-path <def.json>` and (optionally) `datasphere spaces deploy --space <id> --objects <table>`
+**Note:** Corresponds to CLI: `datasphere objects local-tables create --space <id> --file-path <def.json> [--no-deploy]`
+
+**Only local tables.** This is the one object type the server creates, because
+the payload is derived from data it has already read. Views, analytic models,
+flows, task chains, spaces, users and roles are CLI territory — see
+docs/MCP_VS_CLI.md. Do not try to reshape this tool's CSN into another type.
+
+**Canonical CSN shape:** the generated definition follows
+`examples/local-table.json` and Appendix E of the datasphere-cli skill
+(DataphereCLI repo). If the CLI ever rejects the payload, compare against those
+rather than guessing — they are maintained against the CLI version in use.
 """,
             "inputSchema": {
                 "type": "object",
@@ -1734,5 +1793,7 @@ This tool combines space_id and asset_id into an OData compound key format:
             "get_task_log": ToolDescriptions.get_task_log(),
             "get_task_history": ToolDescriptions.get_task_history(),
             # Object Provisioning Tools (v1.0.13)
-            "create_table": ToolDescriptions.create_table()
+            "create_table": ToolDescriptions.create_table(),
+            # CLI interoperability
+            "datasphere_cli_status": ToolDescriptions.datasphere_cli_status()
         }

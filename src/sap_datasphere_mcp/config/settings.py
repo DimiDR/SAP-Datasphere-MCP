@@ -49,6 +49,29 @@ class Settings(BaseSettings):
         description="Optional OAuth scope"
     )
 
+    # Datasphere CLI (separate from the OAuth credentials above)
+    #
+    # A few tools shell out to `@sap/datasphere-cli` for design-time and admin
+    # work the Consumption APIs do not expose. The CLI keeps its own session, so
+    # these settings are independent of DATASPHERE_CLIENT_ID/SECRET. See
+    # docs/MCP_VS_CLI.md for which task belongs to which tool.
+    datasphere_cli_path: Optional[str] = Field(
+        default=None,
+        description="Absolute path to the datasphere executable (default: resolved from PATH)"
+    )
+    datasphere_cli_host: Optional[str] = Field(
+        default=None,
+        description="Tenant URL passed to the CLI as --host (default: the CLI's globally configured host)"
+    )
+    datasphere_cli_secrets_file: Optional[str] = Field(
+        default=None,
+        description=(
+            "Path to a CLI secrets file passed as --secrets-file. Without it, "
+            "CLI-backed tools use the locally cached interactive session. "
+            "Note: this is NOT --options-file, which applies to first login only."
+        )
+    )
+
     # Server Configuration
     log_level: str = Field(
         default="INFO",
