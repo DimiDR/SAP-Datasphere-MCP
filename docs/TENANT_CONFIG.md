@@ -1,16 +1,17 @@
-# Tenant-Konfiguration: drei Dateien, ein OAuth-Client
+# Tenant-Konfiguration: zwei Dateien, ein OAuth-Client
 
-Wer beide Werkzeuge betreibt, pflegt dieselben Zugangsdaten an drei Stellen. Diese Seite ordnet zu, welcher Wert wohin gehört und warum es nicht eine Datei ist.
+Wer beide Werkzeuge betreibt, pflegt dieselben Zugangsdaten an zwei Stellen. Diese Seite ordnet zu, welcher Wert wohin gehört und warum es nicht eine Datei ist.
 
-## Die drei Orte
+## Die zwei Orte
 
 | Datei | Gehört zu | Verwendet von | Auth-Flow |
 |---|---|---|---|
 | `sap-datasphere-mcp/.env` | MCP-Server | Consumption-/Catalog-API-Aufrufe | `client_credentials` |
 | `DataphereCLI/ds-options.json` | CLI | `datasphere login` | `authorization_code` |
-| `sap-datasphere-mcp/config.json` | Altlast | nichts im aktuellen Code | — |
 
-Alle drei sind gitignored. Prüfen mit `git check-ignore -v <datei>`.
+Beide sind gitignored. Prüfen mit `git check-ignore -v <datei>`.
+
+Eine dritte Datei, `sap-datasphere-mcp/config.json`, gab es früher. Kein Modul hat sie gelesen — `settings.py` und `server.py` beziehen alles aus Umgebungsvariablen — sie ist entfernt. Wer noch eine lokale Kopie hat, kann sie löschen, nachdem er geprüft hat, dass ihre Werte in den beiden Dateien oben stehen.
 
 ## Feldzuordnung
 
@@ -58,9 +59,18 @@ datasphere config secrets check
 
 `config secrets check` meldet Konsistenz, ohne Werte preiszugeben. `config secrets show` gibt echte Tokens aus — nicht in Logs, Tickets oder Chats.
 
-## `config.json`
+## Häufigster Fehler: die beiden zeigen auf verschiedene Tenants
 
-Trägt Tenant-URL, Client-ID/Secret und zusätzlich `cli_client_id` / `cli_client_secret`. Kein Modul im aktuellen Code liest die Datei; `settings.py` und `server.py` beziehen alles aus Umgebungsvariablen. Sie stammt aus einer früheren Iteration und kann gelöscht werden, sobald die Werte in `.env` und `ds-options.json` stehen.
+`.env` und `ds-options.json` werden unabhängig gepflegt, also driften sie auseinander. Das fällt spät auf, weil der Fehler nicht wie ein Fehler aussieht: Ist `DATASPHERE_CLIENT_ID` leer oder ein Platzhalter, wird der OAuth-Connector **gar nicht erst initialisiert**. Die Consumption-Tools melden dann nicht „nicht authentifiziert", sondern liefern leere Ergebnisse — ununterscheidbar von „es gibt dort nichts".
+
+Wer ein leeres Ergebnis bekommt, prüft daher zuerst:
+
+```bash
+datasphere_cli_status                      # MCP-Tool: welchen Host sieht die CLI?
+python -c "import os;print(os.getenv('DATASPHERE_BASE_URL'))"
+```
+
+Stimmen die Hosts nicht überein, vergleichen die beiden Werkzeuge Äpfel mit Birnen — die CLI listet Objekte eines Tenants, der MCP sucht sie in einem anderen. Ein Vergleich der beiden Sichten (etwa „Katalog sieht 0, Repository sieht 11") ist dann kein Befund über Sichtbarkeit, sondern nur über die Konfiguration.
 
 ## Siehe auch
 
