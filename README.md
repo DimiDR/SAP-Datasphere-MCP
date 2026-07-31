@@ -10,6 +10,11 @@
 
 **Version 1.4.0** · 42 tools advertised by default (51 with `DATASPHERE_TOOL_PROFILE=full`)
 
+> 🙌 **Shout-out:** this repository is a modified copy of
+> [MarioDeFelipe/sap-datasphere-mcp](https://github.com/MarioDeFelipe/sap-datasphere-mcp).
+> All credit for the original server goes to Mario de Felipe — this fork adapts it
+> for a specific tenant setup and CLI integration.
+
 ---
 
 ## 🤝 Relationship to the SAP Datasphere CLI
@@ -399,6 +404,11 @@ Full guide incl. Kubernetes: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
 ---
 
 ## 🙏 Acknowledgments
+
+This repository started as a modified copy of
+[MarioDeFelipe/sap-datasphere-mcp](https://github.com/MarioDeFelipe/sap-datasphere-mcp).
+Shout-out to Mario de Felipe for the original server — the tool catalog, PII
+masking design and OAuth flow this fork builds on all trace back there.
 
 Built with [Amazon Kiro](https://aws.amazon.com/kiro/) (specifications and
 architectural steering) and [Claude Code](https://claude.ai/claude-code) (security
