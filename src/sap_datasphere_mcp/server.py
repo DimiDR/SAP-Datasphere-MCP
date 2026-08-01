@@ -130,6 +130,65 @@ def _cli_error_response(exc: DatasphereCLIError, operation: str) -> list:
     return [types.TextContent(type="text", text="\n".join(lines))]
 
 
+ANALYTICS_VOCABULARY = "com.sap.vocabularies.Analytics.v1"
+COMMON_VOCABULARY = "com.sap.vocabularies.Common.v1"
+
+
+def parse_analytical_roles(root) -> dict:
+    """Map property name -> {'role': 'dimension'|'measure', 'label': str}.
+
+    Datasphere's analytical endpoint serves **OData V4** CSDL, where the roles
+    live in out-of-line annotations:
+
+        <Annotations Target="InaApplicationService.T1_AM_SALES/NET_AMOUNT_EUR">
+          <Annotation Term="Analytics.Measure" Bool="true"/>
+          <Annotation Term="Common.Label" String="Net Value (EUR)"/>
+        </Annotations>
+
+    Looking for the V2 attribute `sap:aggregation-role` instead — as this server
+    did — silently yields empty dimension and measure lists on every analytic
+    model, which reads like "the model has none" rather than "we parsed it
+    wrong". The V2 path is kept below as a fallback for other endpoints.
+
+    `Term` uses the alias declared in `edmx:Include`, so resolve aliases rather
+    than hard-coding "Analytics.".
+    """
+    edmx_ns = "{http://docs.oasis-open.org/odata/ns/edmx}"
+    edm_ns = "{http://docs.oasis-open.org/odata/ns/edm}"
+
+    prefixes = {}
+    for include in root.iter(f"{edmx_ns}Include"):
+        namespace = include.get("Namespace")
+        for prefix in filter(None, (include.get("Alias"), namespace)):
+            prefixes[prefix] = namespace
+    # Defaults, in case the document omits the Include declarations
+    prefixes.setdefault("Analytics", ANALYTICS_VOCABULARY)
+    prefixes.setdefault("Common", COMMON_VOCABULARY)
+
+    def term_of(raw: str, vocabulary: str, name: str) -> bool:
+        prefix, _, local = (raw or "").rpartition(".")
+        return local == name and prefixes.get(prefix) == vocabulary
+
+    roles = {}
+    for block in root.iter(f"{edm_ns}Annotations"):
+        target = block.get("Target", "")
+        if "/" not in target:
+            continue  # entity- or container-level, not a property
+        prop = target.rsplit("/", 1)[1]
+        entry = roles.setdefault(prop, {})
+        for ann in block.findall(f"{edm_ns}Annotation"):
+            raw = ann.get("Term", "")
+            if term_of(raw, ANALYTICS_VOCABULARY, "Dimension") and \
+                    ann.get("Bool", "true") == "true":
+                entry["role"] = "dimension"
+            elif term_of(raw, ANALYTICS_VOCABULARY, "Measure") and \
+                    ann.get("Bool", "true") == "true":
+                entry["role"] = "measure"
+            elif term_of(raw, COMMON_VOCABULARY, "Label"):
+                entry["label"] = ann.get("String")
+    return {k: v for k, v in roles.items() if v}
+
+
 # Log configuration mode
 logger.info(f"=" * 80)
 logger.info(f"SAP Datasphere MCP Server Starting")
@@ -5331,6 +5390,10 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     "hierarchies": []
                 }
 
+                # V4 out-of-line annotations carry the roles; the V2 attributes
+                # below are only a fallback.
+                roles = parse_analytical_roles(root)
+
                 # Extract entity types and identify dimensions/measures
                 for entity_type in root.findall('.//edm:EntityType', namespaces):
                     entity_info = {
@@ -5358,9 +5421,15 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                         }
 
                         # Check SAP annotations
-                        is_dimension = prop.get('{http://www.sap.com/Protocols/SAPData}dimension') == 'true'
+                        role = roles.get(prop_name, {})
+                        is_dimension = role.get('role') == 'dimension' or \
+                            prop.get('{http://www.sap.com/Protocols/SAPData}dimension') == 'true'
                         aggregation = prop.get('{http://www.sap.com/Protocols/SAPData}aggregation')
-                        label = prop.get('{http://www.sap.com/Protocols/SAPData}label')
+                        if role.get('role') == 'measure':
+                            # V4 states the role but not the default aggregation
+                            aggregation = aggregation or 'measure'
+                        label = role.get('label') or \
+                            prop.get('{http://www.sap.com/Protocols/SAPData}label')
 
                         if identify_dimensions_measures:
                             if is_dimension:
@@ -6217,6 +6286,10 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                                 'sap': 'http://www.sap.com/Protocols/SAPData'
                             }
 
+                            # V4 out-of-line annotations carry the roles; the V2
+                            # attribute below is only a fallback.
+                            roles = parse_analytical_roles(root)
+
                             entity_sets = []
                             for entity_type in root.findall('.//edm:EntityType', namespaces):
                                 dimensions = []
@@ -6231,7 +6304,8 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                                 for prop in entity_type.findall('.//edm:Property', namespaces):
                                     prop_name = prop.get('Name')
                                     prop_type = prop.get('Type')
-                                    agg_role = prop.get('{http://www.sap.com/Protocols/SAPData}aggregation-role')
+                                    agg_role = roles.get(prop_name, {}).get('role') or \
+                                        prop.get('{http://www.sap.com/Protocols/SAPData}aggregation-role')
 
                                     if agg_role == 'dimension':
                                         dimensions.append({"name": prop_name, "type": prop_type})
