@@ -893,7 +893,7 @@ class ToolValidators:
             ),
             ValidationRule(
                 param_name="object_types",
-                validation_type=ValidationType.STRING,
+                validation_type=ValidationType.STRING_LIST,
                 required=False
             ),
             ValidationRule(
@@ -964,7 +964,7 @@ class ToolValidators:
             ),
             ValidationRule(
                 param_name="object_types",
-                validation_type=ValidationType.STRING,
+                validation_type=ValidationType.STRING_LIST,
                 required=False
             ),
             ValidationRule(

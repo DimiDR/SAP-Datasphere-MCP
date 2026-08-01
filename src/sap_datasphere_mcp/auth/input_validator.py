@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 class ValidationType(Enum):
     """Types of validation to perform"""
     STRING = "string"
+    STRING_LIST = "string_list"
     INTEGER = "integer"
     BOOLEAN = "boolean"
     ENUM = "enum"
@@ -147,6 +148,9 @@ class InputValidator:
         if rule.validation_type == ValidationType.STRING:
             self._validate_string(rule, value)
 
+        elif rule.validation_type == ValidationType.STRING_LIST:
+            self._validate_string_list(rule, value)
+
         elif rule.validation_type == ValidationType.INTEGER:
             self._validate_integer(rule, value)
 
@@ -199,6 +203,35 @@ class InputValidator:
             raise ValidationError(
                 f"Parameter '{rule.param_name}' does not match required pattern"
             )
+
+    def _validate_string_list(self, rule: ValidationRule, value: Any):
+        """Validate a list-of-strings parameter.
+
+        Parameters the tool schema declares as {"type": "array"} have to be
+        validated as a list. Validating them as STRING rejected every call that
+        passed the documented array, and would have let a plain string through to
+        handlers that iterate the value - where a string iterates per character.
+        """
+        if not isinstance(value, list):
+            raise ValidationError(
+                f"Parameter '{rule.param_name}' must be an array of strings"
+            )
+
+        if not rule.allow_empty and len(value) == 0:
+            raise ValidationError(
+                f"Parameter '{rule.param_name}' cannot be empty"
+            )
+
+        for item in value:
+            if not isinstance(item, str):
+                raise ValidationError(
+                    f"Parameter '{rule.param_name}' must contain only strings"
+                )
+            if rule.allowed_values and item not in rule.allowed_values:
+                raise ValidationError(
+                    f"Parameter '{rule.param_name}' contains '{item}'; allowed "
+                    f"values are: {', '.join(sorted(rule.allowed_values))}"
+                )
 
     def _validate_integer(self, rule: ValidationRule, value: Any):
         """Validate integer parameter"""
