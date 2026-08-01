@@ -1,5 +1,12 @@
 # 🚀 SAP Datasphere MCP Server
 
+> **CLI + MCP are a combo.** This repo owns **consumption / catalog** (read rows, search, profile). Its counterpart owns **design-time / admin** (create and change objects). Use them together — not as alternatives.
+>
+> | Half | Repository |
+> |---|---|
+> | **MCP** (this repo) | [DimiDR/SAP-Datasphere-MCP](https://github.com/DimiDR/SAP-Datasphere-MCP) |
+> | **CLI** | [DimiDR/SAP-Datasphere-CLI](https://github.com/DimiDR/SAP-Datasphere-CLI) |
+
 [![PyPI version](https://badge.fury.io/py/sap-datasphere-mcp.svg)](https://pypi.org/project/sap-datasphere-mcp/)
 [![npm version](https://img.shields.io/npm/v/@mariodefe/sap-datasphere-mcp.svg)](https://www.npmjs.com/package/@mariodefe/sap-datasphere-mcp)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
