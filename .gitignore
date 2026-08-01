@@ -92,3 +92,6 @@ odata_mcp_go/
 sap-datasphere-mcp-server/
 sap-datasphere-mcp/
 datasphere-control-panel/
+
+# Local CLI secrets for MCP (never commit)
+.local/
