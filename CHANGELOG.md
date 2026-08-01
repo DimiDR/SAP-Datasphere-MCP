@@ -5,6 +5,25 @@ All notable changes to the SAP Datasphere MCP Server & AWS Integration Platform 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **`execute_query` no longer answers questions it cannot answer.** The endpoint behind it
+  is OData over a single entity, but the translation dropped everything it could not
+  handle: a statement with `GROUP BY` came back as ungrouped raw rows, `ORDER BY` and
+  `LIMIT` were ignored outright, and `JOIN` produced a confusing HTTP 403. The tool
+  description meanwhile advertised "full SQL syntax (WHERE, JOIN, GROUP BY, ORDER BY,
+  LIMIT)". Translation now lives in `sql_to_odata.py`, which rejects every untranslatable
+  construct with an error naming the tool that can do the job, and the description states
+  what is actually supported. `ORDER BY` and `LIMIT` now work; `WHERE` is rebuilt from
+  tokens, so `<`, `>=`, `<>` and `IS [NOT] NULL` translate correctly instead of reaching
+  the server as invalid OData. 52 new tests in `tests/test_sql_to_odata.py`.
+- **Array parameters were validated as strings.** `object_types` is declared as an array
+  in the schemas of `list_repository_objects` and `get_deployed_objects`, but the
+  validator checked it with `ValidationType.STRING` — so every call using the documented
+  array was rejected, while a bare string would have been iterated per character by the
+  handlers. Added `ValidationType.STRING_LIST` and switched both rules.
+
 ## [2.1.0] - 2024-10-25
 
 ### 🚀 Major Platform Vision Evolution

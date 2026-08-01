@@ -532,45 +532,43 @@ command, not an MCP tool. See docs/MCP_VS_CLI.md.
     def execute_query() -> Dict:
         """Enhanced description for execute_query tool"""
         return {
-            "description": """Execute read-only SQL queries against SAP Datasphere tables to retrieve and analyze data.
+            "description": """Read rows from ONE SAP Datasphere entity using a SELECT statement.
 
 **IMPORTANT: This is a HIGH-RISK tool that requires user consent before execution.**
 
-**Use this tool when:**
-- User explicitly requests data retrieval (e.g., "Show me customers from USA")
-- Need to perform data analysis with aggregations
-- Joining multiple tables for insights
-- Filtering and sorting data
+**This is not a SQL engine.** The statement is translated into an OData query against
+the relational consumption endpoint, which reads a single entity. Anything that cannot
+be translated is rejected with an error naming the tool that can do it - it is never
+silently ignored.
 
-**Capabilities:**
-- SELECT queries with full SQL syntax (WHERE, JOIN, GROUP BY, ORDER BY, LIMIT)
-- Read-only access - NO write operations allowed
-- Results limited to 100 rows by default (configurable via limit parameter)
-- Automatic query sanitization and injection prevention
+**Supported:**
+- `SELECT <columns> | *` - plain column names only
+- `FROM <table>` - exactly one entity, optional alias
+- `WHERE` - `=` `<>` `!=` `<` `<=` `>` `>=`, AND/OR/NOT, IS [NOT] NULL, parentheses,
+  numbers and 'quoted strings'
+- `ORDER BY <column> [ASC|DESC]`, `LIMIT n`
+- Read-only; results capped at 1000 rows (100 by default)
 
-**Security & Restrictions:**
-- Only SELECT statements allowed
-- Blocked operations: INSERT, UPDATE, DELETE, DROP, CREATE, ALTER, etc.
-- No SQL comments allowed (security risk)
-- Queries sanitized to prevent injection attacks
-- User consent required before execution (high-risk operation)
+**NOT supported - use these instead:**
+| You want | Use |
+|---|---|
+| JOIN across entities | `query_relational_entity` twice, join locally; or model a view |
+| GROUP BY / SUM / COUNT / AVG | `query_analytical_data` on an analytic model - a plain `$select` of dimensions plus measures already aggregates |
+| DISTINCT / value distribution | `analyze_column_distribution` |
+| Column aliases, expressions, window functions, subqueries, UNION | model them into a Datasphere view, then query that |
+
+**Only consumption-exposed objects are readable.** Persisted local tables typically
+return HTTP 403 - query the view built on top of them instead.
 
 **Query best practices:**
-1. Always specify a LIMIT to control result size
-2. Use WHERE clauses to filter data efficiently
-3. Check table schema first with get_table_schema()
-4. Use qualified table names when joining
+1. Check the schema first with get_table_schema()
+2. Use WHERE to filter server-side rather than fetching and discarding
+3. Use search_tables() to find the exact, case-sensitive entity name
 
 **Example queries:**
-- "SELECT * FROM CUSTOMER_DATA WHERE country = 'USA' LIMIT 10"
-- "SELECT customer_id, SUM(amount) as total FROM SALES_ORDERS GROUP BY customer_id ORDER BY total DESC LIMIT 20"
-- "SELECT c.customer_name, o.order_date, o.amount FROM CUSTOMER_DATA c JOIN SALES_ORDERS o ON c.customer_id = o.customer_id WHERE o.status = 'COMPLETED' LIMIT 50"
-
-**Error handling:**
-- Invalid SQL syntax: Returns syntax error with guidance
-- Forbidden operations: Blocked with explanation
-- Missing tables: Suggests using search_tables() to find correct name
-- Permission denied: Explains consent requirement
+- `SELECT * FROM CUSTOMER_DATA WHERE COUNTRY = 'USA' LIMIT 10`
+- `SELECT KUNNR, CITY FROM AV_CUSTOMER_DIM ORDER BY CITY ASC LIMIT 50`
+- `SELECT VBELN, NETWR FROM AV_SALES_FACT WHERE NETWR > 1000 AND WAERK = 'EUR'`
 
 **Note:** This tool uses mock data in development. Real query execution requires OAuth authentication.
 """,
@@ -583,7 +581,7 @@ command, not an MCP tool. See docs/MCP_VS_CLI.md.
                     },
                     "sql_query": {
                         "type": "string",
-                        "description": "The SELECT query to execute. Must start with SELECT. Examples: 'SELECT * FROM CUSTOMER_DATA LIMIT 10', 'SELECT customer_id, COUNT(*) FROM SALES_ORDERS GROUP BY customer_id'"
+                        "description": "SELECT over a single entity. Plain columns or *, optional WHERE / ORDER BY / LIMIT. No JOIN, GROUP BY, aggregates, aliases or subqueries - those are rejected with a pointer to the right tool. Example: \"SELECT KUNNR, CITY FROM AV_CUSTOMER_DIM WHERE COUNTRY = 'DE' ORDER BY CITY LIMIT 20\""
                     },
                     "limit": {
                         "type": "integer",

@@ -213,11 +213,29 @@ for col in schema["columns"]:
 }
 ```
 
-**Supported SQL**:
-- `SELECT *` or `SELECT col1, col2`
-- `WHERE` with simple comparisons
-- `LIMIT N`
-- No JOINs, GROUP BY, or complex features
+**Supported SQL** (translated by `sql_to_odata.py`):
+- `SELECT *` or `SELECT col1, col2` — plain column names, optionally table/alias qualified
+- `FROM <table>` — exactly one entity, optional alias, optional `SCHEMA.` prefix
+- `WHERE` — `=` `<>` `!=` `<` `<=` `>` `>=`, `AND`/`OR`/`NOT`, `IS [NOT] NULL`,
+  parentheses, numeric and `'quoted'` literals
+- `ORDER BY col [ASC|DESC]`, comma-separated
+- `LIMIT N` — honoured, and capped by the `limit` parameter (a note is returned when capped)
+
+**Rejected, with an error naming the alternative** — never silently ignored:
+
+| Construct | Error points to |
+|---|---|
+| `JOIN`, `FROM a, b` | `query_relational_entity` twice + local join, or a modelled view |
+| `GROUP BY`, `HAVING`, `COUNT/SUM/AVG/MIN/MAX` | `query_analytical_data` on an analytic model |
+| `DISTINCT` | `analyze_column_distribution` |
+| aliases (`AS`), expressions, functions, window functions, subqueries, `UNION` | model into a view |
+| `LIKE`, `IN`, `BETWEEN` in `WHERE` | comparison operators, or filter client-side |
+
+Before v1.4.1 these were dropped from the statement instead of rejected, so a query with
+`GROUP BY` returned **ungrouped raw rows** that looked like a valid answer.
+
+**Only consumption-exposed objects are readable.** Persisted local tables usually return
+HTTP 403; query the view built on top of them instead.
 
 **Response**:
 ```json
@@ -257,14 +275,18 @@ for row in result["data"]:
 **SQL→OData Conversion**:
 ```sql
 -- Input SQL:
-SELECT customer_id, amount FROM ORDERS WHERE country = 'USA' LIMIT 10
+SELECT customer_id, amount FROM ORDERS WHERE country = 'USA' ORDER BY amount DESC LIMIT 10
 
 -- Converted to OData:
 GET /relational/SPACE/ORDERS
   ?$select=customer_id,amount
   &$filter=country eq 'USA'
+  &$orderby=amount desc
   &$top=10
 ```
+
+The `WHERE` clause is rebuilt token by token, not string-replaced — that is what keeps
+`<`, `>=`, `<>` and `IS NULL` from reaching the server as invalid OData.
 
 **Consent Required**: Yes (WRITE permission)
 

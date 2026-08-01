@@ -64,6 +64,9 @@ from .telemetry import TelemetryManager
 # but cannot be parsed — server must not start with broken masking config.
 from .pii_masking import load_policy, apply_masking
 
+# SQL -> OData translation for execute_query
+from . import sql_to_odata
+
 # Central runner for every `datasphere` CLI invocation. Handles executable
 # resolution (incl. the Windows .cmd shim), timeouts, secret redaction and
 # error mapping — see cli_runner.py for the auth caveat.
@@ -2321,25 +2324,24 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     text="Error: OAuth connector not initialized. Cannot execute queries."
                 )]
 
+            # Translate SQL into OData. The endpoint is OData over a single entity,
+            # not a SQL engine - anything that cannot be translated faithfully is
+            # rejected here rather than silently dropped. See sql_to_odata.py.
             try:
-                # Parse SQL query to extract table name
-                # Simple parser: SELECT ... FROM table_name ...
+                translation = sql_to_odata.translate(sql_query, limit=limit)
+            except sql_to_odata.UnsupportedSQLError as unsupported:
+                return [types.TextContent(
+                    type="text",
+                    text=f"Cannot execute this query: {unsupported.what}\n\n"
+                         f"{unsupported.instead}\n\n"
+                         f"execute_query runs SELECT over one entity: column list or *, "
+                         f"WHERE, ORDER BY and LIMIT. It does not join, group or aggregate.\n\n"
+                         f"Query: {sql_query}"
+                )]
 
-                # Extract table name from SQL
-                # Match: FROM <table_name> or FROM <space>.<table_name>
-                from_match = re.search(r'FROM\s+(?:(\w+)\.)?(\w+)', sql_query, re.IGNORECASE)
-
-                if not from_match:
-                    return [types.TextContent(
-                        type="text",
-                        text=f"Error: Could not parse table name from query.\n\n"
-                             f"Query: {sql_query}\n\n"
-                             f"Expected format: SELECT ... FROM table_name ...\n"
-                             f"Use search_tables() to find available tables."
-                    )]
-
-                # Extract table name (group 2 is table name, group 1 is optional space prefix)
-                table_name = from_match.group(2)
+            try:
+                table_name = translation.table
+                params = translation.params
 
                 logger.info(f"Executing query on table {table_name} in space {space_id}")
 
@@ -2349,31 +2351,6 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                 asset_id = table_name
                 entity_name = table_name
                 endpoint = f"/api/v1/datasphere/consumption/relational/{space_id}/{asset_id}/{entity_name}"
-
-                # Build OData parameters
-                params = {
-                    "$top": min(limit, 1000)  # Cap at 1000 for safety
-                }
-
-                # Try to extract WHERE clause for $filter (basic support)
-                where_match = re.search(r'WHERE\s+(.+?)(?:ORDER BY|GROUP BY|LIMIT|$)', sql_query, re.IGNORECASE)
-                if where_match:
-                    where_clause = where_match.group(1).strip()
-                    # Convert simple SQL WHERE to OData $filter
-                    # Replace = with eq, AND with and, OR with or
-                    odata_filter = where_clause.replace(" = ", " eq ").replace(" AND ", " and ").replace(" OR ", " or ")
-                    params["$filter"] = odata_filter
-                    logger.info(f"Converted WHERE clause to $filter: {odata_filter}")
-
-                # Try to extract SELECT columns for $select (basic support)
-                select_match = re.search(r'SELECT\s+(.+?)\s+FROM', sql_query, re.IGNORECASE)
-                if select_match:
-                    select_clause = select_match.group(1).strip()
-                    if select_clause != "*":
-                        # Extract column names (simplified - doesn't handle functions/aliases)
-                        columns = [col.strip() for col in select_clause.split(',')]
-                        params["$select"] = ",".join(columns)
-                        logger.info(f"Using $select: {params['$select']}")
 
                 # Execute query
                 logger.info(f"GET {endpoint} with params: {params}")
@@ -2399,6 +2376,8 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                     "odata_params": params,
                     "data": value
                 }
+                if translation.notes:
+                    result["notes"] = translation.notes
                 if _masked:
                     result["masked_fields"] = _masked
 
@@ -2416,7 +2395,8 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
                 error_msg += "Possible causes:\n"
                 error_msg += "1. Table/view doesn't exist in the space\n"
                 error_msg += "2. Table name is case-sensitive (try uppercase)\n"
-                error_msg += "3. Complex SQL syntax not supported (use simple SELECT ... FROM ... WHERE ...)\n"
+                error_msg += "3. The object is not exposed for consumption - persisted local\n"
+                error_msg += "   tables return 403; query the view on top of them instead\n"
                 error_msg += "4. Use search_tables() to find available tables\n"
                 error_msg += "5. Use get_table_schema() to verify table structure\n\n"
                 error_msg += f"Query attempted: {sql_query}\n"

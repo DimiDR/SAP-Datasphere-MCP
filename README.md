@@ -174,7 +174,7 @@ businessName and description.
 | Tool | Purpose |
 |---|---|
 | `smart_query` | SQL router: picks analytical vs relational, falls back to client-side aggregation when the asset cannot aggregate |
-| `execute_query` | SELECT with SQL→OData conversion, max 1000 rows |
+| `execute_query` | SELECT over one entity (columns/`*`, WHERE, ORDER BY, LIMIT), max 1000 rows. JOIN / GROUP BY / aggregates are rejected with a pointer to the right tool |
 | `query_relational_entity` | Relational OData, up to 50,000 records per batch for ETL |
 | `query_analytical_data` | Analytical OData with `$apply`, `$filter`, `$orderby` |
 

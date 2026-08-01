@@ -32,7 +32,7 @@ Die CLI hat keinen Datenzugriff. Der MCP nutzt dafür `/api/v1/datasphere/consum
 
 | Tool | Zweck |
 |---|---|
-| `execute_query` | SELECT-Queries (read-only, SQL-sanitized) |
+| `execute_query` | SELECT über **eine** Entity (Spalten/`*`, WHERE, ORDER BY, LIMIT). Kein JOIN, kein GROUP BY, keine Aggregate — das wird mit Verweis auf das passende Tool abgelehnt, nicht ignoriert |
 | `smart_query` | Routet automatisch analytisch vs. relational |
 | `query_relational_entity` | Relationale Entity-Abfrage |
 | `query_analytical_data` | Analytische Abfrage mit Dimensionen/Measures |
