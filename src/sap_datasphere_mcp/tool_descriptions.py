@@ -1696,10 +1696,9 @@ telling the user it does not exist.
 
 **Note:** Corresponds to CLI: `datasphere objects local-tables create --space <id> --file-path <def.json> [--no-deploy]`
 
-**Only local tables.** This is the one object type the server creates, because
-the payload is derived from data it has already read. Views, analytic models,
-flows, task chains, spaces, users and roles are CLI territory — see
-docs/MCP_VS_CLI.md. Do not try to reshape this tool's CSN into another type.
+**Local tables only in this tool.** For views (including graphical joins), use
+`create_view`. Analytic models, flows, task chains, spaces, users and roles
+remain CLI territory — see docs/MCP_VS_CLI.md.
 
 **Canonical CSN shape:** the generated definition follows
 `examples/local-table-orders.json` and Appendix E of the datasphere-cli skill
@@ -1769,6 +1768,107 @@ matches the Open SQL schema convention and needs no quoting in later queries.
         }
 
     @staticmethod
+    def create_view() -> Dict:
+        """Enhanced description for create_view tool"""
+        return {
+            "description": """Create a view (SQL or Graphical View) in a SAP Datasphere space.
+
+**IMPORTANT: HIGH-RISK WRITE operation — creates a design-time object and (optionally) deploys it.**
+
+**Use when:**
+- Creating a relational view on existing tables/views
+- Deploying a Graphical View (inner join + projection) like the UI Graphical View Builder
+- Applying a harvested CSN payload from `objects views read` or a UI export
+
+**Modes (pick one):**
+
+1. **`csn_definition`** — full payload with `definitions` (+ optional `editorSettings`).
+   Same shape as `Billing.json` / `objects views read`. For complex multi-entity
+   Billing-style models, pass the harvested JSON verbatim.
+
+2. **`inner_join`** — simplified builder for a single inner join on two existing sources:
+   - `left_table`, `right_table`, `join_keys`, `columns`, `elements`
+   - Adds `editorSettings.editor.lastModifier = GRAPHICALVIEWBUILDER` by default
+   - `ui_model_template` (optional path) clones diagram layout from a UI export
+
+**Mandatory:** every view needs a CSN `query` block (not only `@DataWarehouse.sqlEditor.query`).
+
+**CLI:** `datasphere objects views create --space <id> --file-path <def.json>`
+
+**Verify:** query rows via `execute_query` / `smart_query` — never trust Deployed status alone.
+""",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "space_id": {
+                        "type": "string",
+                        "description": "Target space ID (uppercase), e.g. 'DIMITRITEST'.",
+                    },
+                    "view_name": {
+                        "type": "string",
+                        "description": "Technical view name (uppercase). Must match the key in `definitions`.",
+                    },
+                    "deploy": {
+                        "type": "boolean",
+                        "description": "Deploy immediately after save (default true).",
+                        "default": True,
+                    },
+                    "csn_definition": {
+                        "type": "object",
+                        "description": "Full CSN payload: `{ \"definitions\": { \"VIEW\": {…} }, \"editorSettings\": {…}? }`.",
+                    },
+                    "inner_join": {
+                        "type": "object",
+                        "description": "Simplified inner-join graphical view builder.",
+                        "properties": {
+                            "left_table": {"type": "string"},
+                            "right_table": {"type": "string"},
+                            "join_keys": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "left_column": {"type": "string"},
+                                        "right_column": {"type": "string"},
+                                    },
+                                    "required": ["left_column", "right_column"],
+                                },
+                                "minItems": 1,
+                            },
+                            "columns": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "side": {"type": "string", "enum": ["left", "right"]},
+                                        "source_column": {"type": "string"},
+                                        "name": {"type": "string"},
+                                        "key": {"type": "boolean", "default": False},
+                                    },
+                                    "required": ["side", "source_column", "name"],
+                                },
+                                "minItems": 1,
+                            },
+                            "elements": {
+                                "type": "object",
+                                "description": "CSN elements dict keyed by output column name.",
+                            },
+                            "label": {"type": "string"},
+                            "expose_for_consumption": {"type": "boolean", "default": True},
+                            "include_editor_settings": {"type": "boolean", "default": True},
+                            "ui_model_template": {
+                                "type": "string",
+                                "description": "Optional path to a UI export JSON to clone uiModel diagram layout.",
+                            },
+                        },
+                        "required": ["left_table", "right_table", "join_keys", "columns", "elements"],
+                    },
+                },
+                "required": ["space_id", "view_name"],
+            },
+        }
+
+    @staticmethod
     def get_all_enhanced_descriptions() -> Dict[str, Dict]:
         """Get all enhanced tool descriptions"""
         return {
@@ -1798,6 +1898,7 @@ matches the Open SQL schema convention and needs no quoting in later queries.
             "get_task_history": ToolDescriptions.get_task_history(),
             # Object Provisioning Tools (v1.0.13)
             "create_table": ToolDescriptions.create_table(),
+            "create_view": ToolDescriptions.create_view(),
             # CLI interoperability
             "datasphere_cli_status": ToolDescriptions.datasphere_cli_status()
         }

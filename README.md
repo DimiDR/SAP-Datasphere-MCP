@@ -80,7 +80,7 @@ that is what `list_repository_objects` exists for.
 | Guide | Content |
 |---|---|
 | [docs/MCP_VS_CLI.md](docs/MCP_VS_CLI.md) | Authoritative capability split and routing rules |
-| [docs/TENANT_CONFIG.md](docs/TENANT_CONFIG.md) | The three config files and the two identities |
+| [docs/TENANT_CONFIG.md](docs/TENANT_CONFIG.md) | The two config files, two OAuth clients, and App Integration screenshots |
 | [docs/CLI_LINEAGE_LOOKUP.md](docs/CLI_LINEAGE_LOOKUP.md) | Finding objects the Consumption API cannot see |
 
 A few tools shell out to the CLI (`create_table`, the `*_database_user*` tools,

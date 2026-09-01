@@ -1,6 +1,6 @@
 # OAuth 2.0 Setup Guide for SAP Datasphere MCP Server
 
-This guide walks you through setting up OAuth 2.0 authentication for the SAP Datasphere MCP Server using a Technical User.
+This guide walks you through setting up OAuth 2.0 authentication for the SAP Datasphere MCP Server using a **Technical User** OAuth client (Client Credentials).
 
 ---
 
@@ -12,68 +12,64 @@ This guide walks you through setting up OAuth 2.0 authentication for the SAP Dat
 
 ---
 
-## 🔐 Step 1: Create Technical User in SAP Datasphere
+## Step 1: Create a Technical User OAuth Client (MCP)
+
+The MCP server authenticates as a **Technical User** with the **Client Credentials** grant. Do **not** use an Interactive Usage client here — that client is for the CLI browser login and returns `401 Unauthorized grant type` at the token endpoint.
+
+You need **two** OAuth clients if you run both tools. See [TENANT_CONFIG.md](TENANT_CONFIG.md) for the CLI vs MCP mapping.
 
 ### 1.1 Navigate to App Integration
 
 1. Log into your SAP Datasphere tenant
-2. Click the **System** menu (☰) in the top-left
-3. Select **Administration** → **App Integration**
+2. Open **System** → **Administration** → **App Integration**
+3. On the **OAuth Clients** page, note the tenant **Token URL** (and Authorization URL for the CLI client)
 
-### 1.2 Create OAuth Client
+### 1.2 Create the OAuth Client
 
 1. Click **Add a New OAuth Client**
-2. Fill in the following details:
+2. Configure the client as in the example below (tenant example: `DS MCP`):
 
-   **OAuth Client Name:**
-   ```
-   MCP Server Technical User
-   ```
+| Field | Value for MCP |
+|---|---|
+| **Name** | e.g. `DS MCP` |
+| **Purpose** | **Technical User** |
+| **User ID** | Existing technical / communication user (e.g. `AD_TECHNICAL`) |
+| **Roles** | Select the Datasphere roles this identity needs |
+| **Authorization Grant** | **Client Credentials** (preset for Technical User) |
+| **Token Lifetime** | e.g. 1 hour (60 minutes) |
+| **Expiry Date** | Optional client expiry |
 
-   **Purpose:**
-   ```
-   Model Context Protocol server for AI assistant integration
-   ```
+![Edit OAuth Client — Technical User for MCP](./Datasphere%20App%20Integration%20Technical%20User.png)
 
-   **OAuth Client Type:**
-   - Select **"Open Authentication 2.0"**
-   - Select **"Client Credentials"** grant type
+3. Click **Create** / **Save**
 
-   **Authorization Scope:**
-   - ✅ Enable **"Read"** access
-   - ✅ Enable **"Write"** access (if you need query execution)
-   - ✅ Enable **"Manage"** access (if you need administrative operations)
-
-3. Click **Create**
+> **Purpose must be Technical User.** Interactive Usage clients cannot obtain tokens with `client_credentials`.
 
 ### 1.3 Save OAuth Credentials
 
-After creation, SAP Datasphere will display:
+After creation, SAP Datasphere shows:
 
-- **OAuth Client ID** (e.g., `sb-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx!xxxxx`)
-- **Client Secret** (e.g., `xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx`)
+- **OAuth Client ID** (e.g. `sb-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx!b#####|client!b####`)
+- **Client Secret** (use **Copy secret**)
 
-⚠️ **IMPORTANT:**
-- Copy these credentials immediately
-- The Client Secret is only shown once
-- Store them securely (you'll need them in Step 2)
+**IMPORTANT:**
+- Copy the secret immediately — it is easy to lose track of later
+- Store credentials only in `sap-datasphere-mcp/.env` (gitignored), never in source control
 
 ### 1.4 Note Your Token URL
 
-The token URL follows this pattern:
+Copy **Token URL** from the App Integration page. Pattern:
+
 ```
 https://<tenant-id>.authentication.<region>.hana.ondemand.com/oauth/token
 ```
 
-**Example:**
+**Example (eu20 demo tenant):**
 ```
-https://f45fa9cc-f4b5-4126-ab73-b19b578fb17a.authentication.eu10.hana.ondemand.com/oauth/token
+https://adesso-sap-dna-dsp-demo.authentication.eu20.hana.ondemand.com/oauth/token
 ```
 
-**How to find your token URL:**
-1. Look at your Datasphere URL: `https://<tenant-id>.<region>.hcs.cloud.sap`
-2. Extract `<tenant-id>` and `<region>`
-3. Build token URL: `https://<tenant-id>.authentication.<region>.hana.ondemand.com/oauth/token`
+If the UI value is unavailable, derive it from the Datasphere host `https://<tenant-id>.<region>.hcs.cloud.sap`.
 
 ---
 
@@ -370,6 +366,6 @@ If you encounter issues:
 
 ---
 
-**Last Updated:** 2025-10-29
+**Last Updated:** 2026-08-11
 **Version:** 1.0.0
 **Status:** Production Ready

@@ -78,6 +78,7 @@ from .cli_runner import (
     cli_status,
     run_datasphere,
 )
+from .view_csn_builder import build_inner_join_view_payload
 
 # Load environment variables from .env file
 load_dotenv()
@@ -1244,6 +1245,11 @@ async def handle_list_tools() -> list[Tool]:
             name="create_table",
             description=enhanced["create_table"]["description"],
             inputSchema=enhanced["create_table"]["inputSchema"]
+        ),
+        Tool(
+            name="create_view",
+            description=enhanced["create_view"]["description"],
+            inputSchema=enhanced["create_view"]["inputSchema"]
         ),
         # CLI interoperability — preflight for the CLI-backed tools
         Tool(
@@ -8242,6 +8248,152 @@ async def _execute_tool(name: str, arguments: dict) -> list[types.TextContent]:
             return [types.TextContent(
                 type="text",
                 text=f"Unexpected error creating table: {str(e)}"
+            )]
+
+    elif name == "create_view":
+        import re as _re
+        import os as _os
+
+        space_id = arguments["space_id"]
+        view_name = arguments["view_name"]
+        deploy = arguments.get("deploy", True)
+        csn_definition = arguments.get("csn_definition")
+        inner_join = arguments.get("inner_join")
+
+        view_name_pattern = _re.compile(r"^[A-Z][A-Z0-9_]*$")
+        if not view_name_pattern.match(view_name):
+            return [types.TextContent(
+                type="text",
+                text=f">>> Invalid view_name <<<\n\n'{view_name}' must match ^[A-Z][A-Z0-9_]*$",
+            )]
+
+        if bool(csn_definition) == bool(inner_join):
+            return [types.TextContent(
+                type="text",
+                text=">>> Invalid arguments <<<\n\nProvide exactly one of `csn_definition` or `inner_join`.",
+            )]
+
+        if inner_join:
+            join_keys = [
+                (item["left_column"], item["right_column"])
+                for item in inner_join["join_keys"]
+            ]
+            columns = [
+                (
+                    item["side"],
+                    item["source_column"],
+                    item["name"],
+                    bool(item.get("key", False)),
+                )
+                for item in inner_join["columns"]
+            ]
+            csn_definition = build_inner_join_view_payload(
+                view_name,
+                inner_join["left_table"],
+                inner_join["right_table"],
+                join_keys,
+                columns,
+                inner_join["elements"],
+                label=inner_join.get("label", view_name),
+                expose_for_consumption=inner_join.get("expose_for_consumption", True),
+                include_editor_settings=inner_join.get("include_editor_settings", True),
+                ui_model_template=inner_join.get("ui_model_template"),
+            )
+        else:
+            defs = csn_definition.get("definitions", {})
+            if view_name not in defs:
+                return [types.TextContent(
+                    type="text",
+                    text=(
+                        f">>> Invalid csn_definition <<<\n\n"
+                        f"`definitions` must contain key '{view_name}'."
+                    ),
+                )]
+            if "query" not in defs[view_name]:
+                return [types.TextContent(
+                    type="text",
+                    text=(
+                        ">>> Invalid view definition <<<\n\n"
+                        "Missing mandatory `query` block. "
+                        "@DataWarehouse.sqlEditor.query alone is not enough."
+                    ),
+                )]
+
+        if DATASPHERE_CONFIG["use_mock_data"]:
+            result = {
+                "status": "SUCCESS",
+                "message": f"View '{view_name}' created in space '{space_id}' (mock mode)",
+                "space_id": space_id,
+                "view_name": view_name,
+                "deployed": deploy,
+                "csn_definition": csn_definition,
+                "next_steps": [
+                    f"Query: execute_query(space_id='{space_id}', sql_query='SELECT * FROM {view_name} LIMIT 10')",
+                ],
+            }
+            return [types.TextContent(
+                type="text",
+                text=f"View Created (Mock Mode):\n\n{json.dumps(result, indent=2)}",
+            )]
+
+        try:
+            import tempfile
+
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".json", delete=False, encoding="utf-8"
+            ) as temp_file:
+                json.dump(csn_definition, temp_file, indent=2)
+                temp_file_path = temp_file.name
+
+            try:
+                create_args = [
+                    "objects", "views", "create",
+                    "--space", space_id,
+                    "--file-path", temp_file_path,
+                ]
+                if not deploy:
+                    create_args.append("--no-deploy")
+
+                create_proc = run_datasphere(
+                    create_args,
+                    timeout=180 if deploy else 90,
+                    context=f"creating view '{view_name}'",
+                )
+
+                response = {
+                    "status": "SUCCESS",
+                    "message": f"View '{view_name}' created in space '{space_id}'"
+                               + (" and deployed" if deploy else " (not deployed)"),
+                    "space_id": space_id,
+                    "view_name": view_name,
+                    "deployed": deploy,
+                    "has_editor_settings": "editorSettings" in csn_definition,
+                    "cli_output": create_proc.stdout.strip(),
+                    "next_steps": [
+                        f"Verify rows: execute_query(space_id='{space_id}', "
+                        f"sql_query='SELECT * FROM {view_name} LIMIT 10')",
+                    ],
+                }
+                return [types.TextContent(
+                    type="text",
+                    text=f"View Created:\n\n{json.dumps(response, indent=2)}",
+                )]
+            finally:
+                if _os.path.exists(temp_file_path):
+                    _os.unlink(temp_file_path)
+
+        except DatasphereCLIError as e:
+            e.remediation = list(e.remediation) + [
+                f"Verify view '{view_name}' does not already exist.",
+                f"Check modeler/admin rights in space '{space_id}'.",
+                "For Billing-style exports, pass the full harvested JSON via csn_definition.",
+            ]
+            return _cli_error_response(e, f"creating view '{view_name}'")
+        except Exception as e:
+            logger.error(f"Unexpected error creating view: {e}")
+            return [types.TextContent(
+                type="text",
+                text=f"Unexpected error creating view: {str(e)}",
             )]
 
     # Phase 6 & 7 tool handlers removed (tools not available as REST APIs)

@@ -57,6 +57,7 @@ class ToolValidators:
             "get_object_definition": ToolValidators._get_object_definition_rules(),
             "get_deployed_objects": ToolValidators._get_deployed_objects_rules(),
             "create_table": ToolValidators._create_table_rules(),
+            "create_view": ToolValidators._create_view_rules(),
         }
 
         return validators.get(tool_name, [])
@@ -421,6 +422,32 @@ class ToolValidators:
                 validation_type=ValidationType.BOOLEAN,
                 required=False
             )
+        ]
+
+    @staticmethod
+    def _create_view_rules() -> List[ValidationRule]:
+        """Validation rules for create_view tool (high-risk, WRITE)"""
+        return [
+            ValidationRule(
+                param_name="space_id",
+                validation_type=ValidationType.SPACE_ID,
+                required=True,
+                min_length=2,
+                max_length=64,
+            ),
+            ValidationRule(
+                param_name="view_name",
+                validation_type=ValidationType.STRING,
+                required=True,
+                min_length=1,
+                max_length=128,
+                pattern=r"^[A-Z][A-Z0-9_]*$",
+            ),
+            ValidationRule(
+                param_name="deploy",
+                validation_type=ValidationType.BOOLEAN,
+                required=False,
+            ),
         ]
 
     @staticmethod
@@ -1026,7 +1053,8 @@ class ToolValidators:
             "list_repository_objects",
             "get_object_definition",
             "get_deployed_objects",
-            "create_table"
+            "create_table",
+            "create_view"
         ]
 
     @staticmethod

@@ -1,98 +1,127 @@
-# Tenant-Konfiguration: zwei Dateien, ein OAuth-Client
+# Tenant Configuration: Two Files, Two OAuth Clients
 
-Wer beide Werkzeuge betreibt, pflegt dieselben Zugangsdaten an zwei Stellen. Diese Seite ordnet zu, welcher Wert wohin gehört und warum es nicht eine Datei ist.
+If you run both tools, you maintain credentials in two places. This page maps which value goes where — and why it is not a single file.
 
-## Die zwei Orte
+## The Two Places
 
-| Datei | Gehört zu | Verwendet von | Auth-Flow |
+| File | Belongs to | Used by | Auth flow |
 |---|---|---|---|
-| `sap-datasphere-mcp/.env` | MCP-Server | Consumption-/Catalog-API-Aufrufe | `client_credentials` |
+| `sap-datasphere-mcp/.env` | MCP server | Consumption / Catalog API calls | `client_credentials` |
 | `DataphereCLI/ds-options.json` | CLI | `datasphere login` | `authorization_code` |
 
-Beide sind gitignored. Prüfen mit `git check-ignore -v <datei>`.
+Both are gitignored. Verify with `git check-ignore -v <file>`.
 
-Eine dritte Datei, `sap-datasphere-mcp/config.json`, gab es früher. Kein Modul hat sie gelesen — `settings.py` und `server.py` beziehen alles aus Umgebungsvariablen — sie ist entfernt. Wer noch eine lokale Kopie hat, kann sie löschen, nachdem er geprüft hat, dass ihre Werte in den beiden Dateien oben stehen.
+An older third file, `sap-datasphere-mcp/config.json`, is unused — `settings.py` / `server.py` read environment variables only. Delete any leftover local copy after confirming its values live in the two files above.
 
-## Feldzuordnung
+## App Integration: which client is which
 
-**Es braucht zwei OAuth-Clients, nicht einen.** In SAP Datasphere legt man einen OAuth-Client unter *System > Administration > App Integration* mit einem festen Zweck an, und der bestimmt den erlaubten Grant Type:
+In SAP Datasphere, open **System → Administration → App Integration**. Create **two** OAuth clients. The **Purpose** field fixes the grant type:
 
-| Zweck bei der Anlage | Grant Type | Wird verwendet von |
+| Purpose in App Integration | Grant type | Used by | Example name |
+|---|---|---|---|
+| **Interactive Usage** | `authorization_code` | CLI (`datasphere login`) | e.g. `DS_IU_MCP` |
+| **Technical User** | `client_credentials` | MCP server | e.g. `DS MCP` |
+
+Tenant **Authorization URL** and **Token URL** are shared; only Client ID and Secret differ.
+
+### CLI client — Interactive Usage
+
+![Edit OAuth Client — Interactive Usage for CLI](../../DataphereCLI/docs/Datasphere%20Admin%20-%20Interactive%20Usage.png)
+
+| Field | Typical CLI value |
+|---|---|
+| **Purpose** | Interactive Usage |
+| **Authorization Grant** | Authorization Code |
+| **Redirect URI** | `http://localhost:8080/callback` (must match the CLI callback; port via `CLI_HTTP_PORT`) |
+| **Token Lifetime** | e.g. 1 hour |
+| **Refresh Token Lifetime** | e.g. 30 days |
+
+Credentials go into `DataphereCLI/ds-options.json`. Full steps: [DataphereCLI/README.md](../../DataphereCLI/README.md#app-integration-in-datasphere-oauth-client).
+
+### MCP client — Technical User
+
+![Edit OAuth Client — Technical User for MCP](./Datasphere%20App%20Integration%20Technical%20User.png)
+
+| Field | Typical MCP value |
+|---|---|
+| **Purpose** | Technical User |
+| **User ID** | Technical / communication user (e.g. `AD_TECHNICAL`) |
+| **Roles** | Roles required for catalog / consumption access |
+| **Authorization Grant** | Client Credentials |
+| **Token Lifetime** | e.g. 1 hour |
+| **Expiry Date** | Optional |
+
+Credentials go into `sap-datasphere-mcp/.env`. Full steps: [OAUTH_SETUP.md](OAUTH_SETUP.md).
+
+> Putting an Interactive Usage client into `.env` fails at the token endpoint with:
+>
+> ```
+> HTTP 401 {"error":"invalid_client","error_description":"Unauthorized grant type"}
+> ```
+>
+> Verified on the demo tenant. The server may only report “Invalid client credentials”, which is misleading — the credentials can be correct while the grant type is wrong.
+
+Naming tip: a client name containing `MCP` does **not** mean it belongs to the MCP server. Match by **Purpose** (Interactive Usage → CLI, Technical User → MCP).
+
+## Field Mapping
+
+| Value | `.env` (MCP) | `ds-options.json` (CLI) |
 |---|---|---|
-| *Interactive Usage* | `authorization_code` | CLI (`datasphere login`) |
-| *API Access* | `client_credentials` | dieser MCP-Server |
-
-Ein interaktiver Client, den man in `.env` einträgt, liefert am Token-Endpunkt:
-
-```
-HTTP 401 {"error":"invalid_client","error_description":"Unauthorized grant type"}
-```
-
-Das ist gegen den Demo-Tenant verifiziert. Die Fehlermeldung des Servers lautet dabei nur „Invalid client credentials", was in die falsche Richtung zeigt — die Zugangsdaten sind korrekt, der Grant Type ist es nicht.
-
-Tenant-URL und Token-Endpunkt sind für beide Clients dieselben; nur ID und Secret unterscheiden sich.
-
-**Wo die Zugangsdaten auf dieser Maschine liegen:** beide Clients stehen in den Cline-MCP-Einstellungen unter
-`%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json`
-— der Eintrag `sap-datasphere-technical-user` trägt den *API-Access*-Client (der, den `.env` braucht), `sap-datasphere-interactive-user` den CLI-Client. Der interaktive Client steht zusätzlich in `DataphereCLI/ds-options.json` und `DataphereCLI/config.json`. Wer den falschen der beiden nach `.env` kopiert, bekommt den 401 von oben.
-
-| Wert | `.env` (MCP) | `ds-options.json` (CLI) |
-|---|---|---|
-| Tenant-URL | `DATASPHERE_BASE_URL` | `host` |
-| Client-ID | `DATASPHERE_CLIENT_ID` | `client-id` |
-| Client-Secret | `DATASPHERE_CLIENT_SECRET` | `client-secret` |
-| Token-Endpunkt | `DATASPHERE_TOKEN_URL` | `token-url` |
-| Authorize-Endpunkt | — (bei `client_credentials` nicht nötig) | `authorization-url` |
-| Flow | implizit `client_credentials` | `authorization-flow` (immer explizit setzen) |
+| Tenant URL | `DATASPHERE_BASE_URL` | `host` |
+| Client ID | `DATASPHERE_CLIENT_ID` | `client-id` |
+| Client Secret | `DATASPHERE_CLIENT_SECRET` | `client-secret` |
+| Token endpoint | `DATASPHERE_TOKEN_URL` | `token-url` |
+| Authorize endpoint | — (not needed for `client_credentials`) | `authorization-url` |
+| Flow | implicit `client_credentials` | `authorization-flow` (always set explicitly) |
 | Browser | — | `browser` |
 
-## Warum nicht eine Datei
+## Why Not One File
 
-Weil es zwei verschiedene Identitäten sind, nicht zwei Formate derselben:
+These are two identities, not two formats of the same identity:
 
-- Der **MCP** läuft als technischer Benutzer. Er braucht kein Browserfenster und keine Person.
-- Die **CLI** läuft standardmäßig als der interaktiv angemeldete Mensch. Der Login öffnet einen Browser, macht SSO/MFA und legt Tokens unter `%USERPROFILE%\.@sap\datasphere-cli\.cache\` ab.
+- The **MCP** runs as a technical user. No browser, no person.
+- The **CLI** runs as the interactively signed-in human. Login opens a browser, completes SSO/MFA, and stores tokens under `%USERPROFILE%\.@sap\datasphere-cli\.cache\`.
 
-Das hat eine Konsequenz, die man kennen sollte: die CLI-gestützten MCP-Tools (`create_table`, alle `*_database_user*`, `list_repository_objects`) laufen **unter der zuletzt lokal angemeldeten Identität**, nicht unter dem technischen Benutzer des Servers. Im Datasphere-Audit-Log steht dann dein Name.
+Consequence: CLI-backed MCP tools (`create_table`, `*_database_user*`, `list_repository_objects`, …) run under the **last locally logged-in CLI identity**, not the MCP technical user. Datasphere audit logs will show that person’s name.
 
-Wer das entkoppeln will, setzt `DATASPHERE_CLI_SECRETS_FILE` und hinterlegt eine definierte Session:
+To pin a dedicated CLI session, set `DATASPHERE_CLI_SECRETS_FILE`:
 
 ```bash
-datasphere config secrets show > cli-secrets.json   # enthält Tokens — behandeln wie ein Passwort
+datasphere config secrets show > cli-secrets.json   # contains tokens — treat like a password
 ```
 
 ```bash
 # .env
-DATASPHERE_CLI_SECRETS_FILE=/pfad/zu/cli-secrets.json
+DATASPHERE_CLI_SECRETS_FILE=/path/to/cli-secrets.json
 ```
 
-`--secrets-file` ist für Folgebefehle das richtige Flag. `--options-file` gilt nur für den Erstlogin — die beiden zu verwechseln ist ein häufiger und schlecht diagnostizierbarer Fehler.
+Use `--secrets-file` for follow-up commands. `--options-file` is only for first login — mixing them up is a common, hard-to-diagnose mistake.
 
-## Aktuellen Zustand prüfen
+## Check Current State
 
 ```
-datasphere_cli_status          # MCP-Tool: CLI vorhanden, Version, Host, Session
-datasphere config host show    # direkt
+datasphere_cli_status          # MCP tool: CLI present, version, host, session
+datasphere config host show    # direct
 datasphere config secrets check
 ```
 
-`config secrets check` meldet Konsistenz, ohne Werte preiszugeben. `config secrets show` gibt echte Tokens aus — nicht in Logs, Tickets oder Chats.
+`config secrets check` reports consistency without revealing values. `config secrets show` prints real tokens — keep them out of logs, tickets, and chats.
 
-## Häufigster Fehler: die beiden zeigen auf verschiedene Tenants
+## Most Common Mistake: Different Tenants
 
-`.env` und `ds-options.json` werden unabhängig gepflegt, also driften sie auseinander. Das fällt spät auf, weil der Fehler nicht wie ein Fehler aussieht: Ist `DATASPHERE_CLIENT_ID` leer oder ein Platzhalter, wird der OAuth-Connector **gar nicht erst initialisiert**. Die Consumption-Tools melden dann nicht „nicht authentifiziert", sondern liefern leere Ergebnisse — ununterscheidbar von „es gibt dort nichts".
+`.env` and `ds-options.json` are maintained independently, so they drift. Empty or placeholder `DATASPHERE_CLIENT_ID` means the OAuth connector is **never initialized**. Consumption tools then return empty results — indistinguishable from “nothing exists there”.
 
-Wer ein leeres Ergebnis bekommt, prüft daher zuerst:
+If results look empty, check hosts first:
 
 ```bash
-datasphere_cli_status                      # MCP-Tool: welchen Host sieht die CLI?
+datasphere_cli_status                      # MCP tool: which host does the CLI see?
 python -c "import os;print(os.getenv('DATASPHERE_BASE_URL'))"
 ```
 
-Stimmen die Hosts nicht überein, vergleichen die beiden Werkzeuge Äpfel mit Birnen — die CLI listet Objekte eines Tenants, der MCP sucht sie in einem anderen. Ein Vergleich der beiden Sichten (etwa „Katalog sieht 0, Repository sieht 11") ist dann kein Befund über Sichtbarkeit, sondern nur über die Konfiguration.
+If the hosts differ, the tools are looking at different tenants — not at different visibility of the same objects.
 
-## Siehe auch
+## See Also
 
-- [MCP_VS_CLI.md](MCP_VS_CLI.md) — welches Werkzeug welche Aufgabe hat
-- [OAUTH_SETUP.md](OAUTH_SETUP.md) — App Integration und OAuth-Client anlegen
-- `DataphereCLI/README.md` — CLI-Login im Detail
+- [MCP_VS_CLI.md](MCP_VS_CLI.md) — which tool owns which job
+- [OAUTH_SETUP.md](OAUTH_SETUP.md) — create the Technical User client for MCP
+- [DataphereCLI/README.md](../../DataphereCLI/README.md) — CLI login in detail

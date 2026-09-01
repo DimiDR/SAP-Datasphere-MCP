@@ -504,6 +504,14 @@ class AuthorizationManager:
             description="Create a new local table in a Datasphere space (design-time + optional deploy)",
             risk_level="high"
         ),
+        "create_view": ToolPermission(
+            tool_name="create_view",
+            permission_level=PermissionLevel.ADMIN,
+            category=ToolCategory.ADMINISTRATION,
+            requires_consent=False,
+            description="Create a view or graphical view in a Datasphere space (design-time + optional deploy)",
+            risk_level="high"
+        ),
 
         # Phase 6 & 7 tools removed (endpoints not available as REST APIs)
     }
