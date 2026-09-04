@@ -1,3 +1,14 @@
+> ## ⚠️ This repository is obsolete
+>
+> **[MCP-Datasphere-InteractiveUser](https://github.com/DimiDR/MCP-Datasphere-InteractiveUser)** replaces this project and [SAP-Datasphere-CLI](https://github.com/DimiDR/SAP-Datasphere-CLI). That MCP covers **both** former functions in one place:
+>
+> | Former repo | What it did |
+> |---|---|
+> | [SAP-Datasphere-MCP](https://github.com/DimiDR/SAP-Datasphere-MCP) (this repo) | Consumption / catalog — read rows, search, query |
+> | [SAP-Datasphere-CLI](https://github.com/DimiDR/SAP-Datasphere-CLI) | Design-time / admin via the official `datasphere` CLI |
+>
+> Use **[github.com/DimiDR/MCP-Datasphere-InteractiveUser](https://github.com/DimiDR/MCP-Datasphere-InteractiveUser)** instead. This repository is no longer maintained.
+
 # 🚀 SAP Datasphere MCP Server
 
 > **CLI + MCP are a combo.** This repo owns **consumption / catalog** (read rows, search, profile). Its counterpart owns **design-time / admin** (create and change objects). Use them together — not as alternatives.
